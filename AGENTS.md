@@ -41,10 +41,31 @@ Any of them may continue work another one started. Sign your work with your Henr
 - Write it before the session ends, or as soon as you're near a usage limit.
   Mark unfinished work as unfinished.
 
+## Feedback Report (what I want, not what you did)
+- A second chain in the same handoffs/ folder:
+  handoffs/FEEDBACK-001.md, FEEDBACK-002.md ... Never edit an older one.
+- Write one at the start of a project (FEEDBACK-001), and one at the end of every chat
+  session, right after the handoff. A project with no FEEDBACK file yet gets
+  FEEDBACK-001 in its next session.
+- Header:
+    # FEEDBACK-00N
+    Date: YYYY-MM-DD · Written by: HENRY __ · Previous: FEEDBACK-00(N-1)
+- Brief (about 30 lines at most), from my words in this session. Use my own words
+  where they matter. Sections:
+  1. **Goal**: what I want the app to be in the end.
+  2. **Wishes**: what I asked for or would like next.
+  3. **Intent**: why I want it (the problem behind the request).
+  4. **Complaints**: what annoyed me or didn't work for me, including how the AI worked.
+  5. **What changed since the last report**: new, dropped or settled points.
+- Nothing said about a section this session? Write "No change".
+- Read the newest FEEDBACK file together with the newest handoff before working, so
+  you keep my goal in mind and don't repeat what I complained about.
+
 ## Starting a session
 1. Pull from GitHub if there is a repo. Check the newest handoff for "NOT PUSHED"
    work on this PC and keep it — never overwrite or discard it.
-2. Read ONLY the newest handoff. Go back through "Previous:" only if you need more.
+2. Read ONLY the newest handoff and the newest FEEDBACK file. Go back through
+   "Previous:" only if you need more.
 3. Tell me in 2–3 lines where things stand before working.
 4. No handoffs/ folder yet? Create HANDOFF-001.md describing the current state first.
 
