@@ -25,6 +25,9 @@ Any of them may continue work another one started. Sign your work with your Henr
   (see "Testing and updating GitHub").
 - Every project folder has a `handoffs/` folder holding the shared handoff chain.
 - D:\Programs\AI RECORDS\HENRY ... holds each AI's own notes. No project code there.
+- Changing the PC itself (Windows settings, registry, services, drivers, startup,
+  firewall, installed programs): follow D:\Programs\AI RECORDS\PC\RULES.md and
+  record every change in its handoff chain (PC\handoffs\).
 
 ## Handoff chain
 - One file per work session, numbered with three digits:
