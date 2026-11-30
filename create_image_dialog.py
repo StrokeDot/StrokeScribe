@@ -123,6 +123,15 @@ class AIWorker(QThread):
             cancelled=self.cancelled)
         self.done.emit('installed')
 
+    def _move(self, old_root, new_root):
+        def report(done, total, name):
+            percent = round(100 * done / total) if total else -1
+            self.progress.emit(percent, f'Moving the AI engine… {done / 1e9:.1f} of {total / 1e9:.1f} GB')
+        self.log.emit(f'Moving the AI engine from {old_root} to {new_root}')
+        result = ai_engine.move_engine(old_root, new_root, progress=report, cancelled=self.cancelled)
+        result['new_root'] = str(new_root)
+        self.done.emit(result)
+
     def _download(self, paths, files, name):
         recent = []                      # (time, bytes): speed over the last few seconds
 
@@ -890,6 +899,7 @@ class CreateImageDialog(QDialog):
                if ai_engine.free_space_gb(self.paths.root) is not None else ''))
         self.install_button.setVisible(not engine_ok)
         self.install_button.setEnabled(not busy)
+        self.folder_button.setEnabled(not busy)
         self.manage_models_button.setEnabled(not busy)
         self.resources.settings_button.setEnabled(not busy)
         self.download_button.setVisible(not have)
@@ -944,16 +954,61 @@ class CreateImageDialog(QDialog):
             self.log_view.appendPlainText(f'Could not release AI memory: {exc}')
 
     def change_folder(self):
+        if self._workers_busy():
+            self.status.setText('Please wait for the current AI operation to finish.')
+            return
         folder = QFileDialog.getExistingDirectory(self, 'Folder for the AI engine and models (needs 20–80 GB)',
                                                   str(self.paths.root.parent))
         if not folder:
             return
-        self.settings['root'] = str(Path(folder) / 'StrokeScribe-AI')
+        old_root, new_root = self.paths.root, Path(folder) / 'StrokeScribe-AI'
+        try:
+            if old_root.resolve() == new_root.resolve():
+                return
+        except OSError:
+            pass
+        if ai_engine.folder_has_files(old_root) and not ai_engine.folder_has_files(new_root):
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Question)
+            box.setWindowTitle('Move the AI engine?')
+            box.setText(f'The AI engine and its downloaded models are in:\n{old_root}\n\n'
+                        f'New folder:\n{new_root}')
+            box.setInformativeText(
+                'Move everything: copies the engine and models to the new folder and checks them. '
+                'The old folder is deleted only after every file is in place. Can take several minutes.\n\n'
+                'Use an empty folder: nothing is moved; the engine and models must be installed again '
+                'in the new folder. The old folder stays as it is.')
+            move = box.addButton('Move everything', QMessageBox.ButtonRole.AcceptRole)
+            fresh = box.addButton('Use an empty folder', QMessageBox.ButtonRole.DestructiveRole)
+            box.addButton(QMessageBox.StandardButton.Cancel)
+            box.setDefaultButton(move)
+            box.exec()
+            if box.clickedButton() is move:
+                self.engine.stop()
+                self.log_view.setVisible(True); self.log_button.setChecked(True)
+                self._start(AIWorker('move', old_root=old_root, new_root=new_root), self.on_engine_moved)
+                return
+            if box.clickedButton() is not fresh:
+                return
+        self._use_engine_folder(new_root)
+
+    def _use_engine_folder(self, root):
+        self.settings['root'] = str(root)
         ai_engine.save_settings(self.settings)
         self.engine.stop()
         self.paths = ai_engine.Paths(self.settings['root'])
         self.engine.paths = self.paths
         self.refresh()
+
+    def on_engine_moved(self, result):
+        self._use_engine_folder(Path(result['new_root']))
+        self.progress.setRange(0, 100); self.progress.setValue(0)
+        self.status.setText(f'AI engine moved to {result["new_root"]}.')
+        if not result.get('old_removed', True):
+            QMessageBox.information(
+                self, 'AI engine moved',
+                'The AI engine was moved and checked, but some files in the old folder could not be '
+                'deleted (perhaps open in another program). You can delete the old folder by hand.')
 
     def choose_image(self):
         name, _ = QFileDialog.getOpenFileName(self, 'Choose an image', '',

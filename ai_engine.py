@@ -460,6 +460,93 @@ def free_space_gb(path):
         return None
 
 
+# ---------------------------------------------------------------- moving the engine folder
+
+def _is_link(path):
+    path = Path(path)
+    return path.is_symlink() or bool(getattr(os.path, 'isjunction', lambda _: False)(path))
+
+
+def folder_has_files(path):
+    """True when the folder exists and holds anything (an engine, models, leftovers)."""
+    path = Path(path)
+    try:
+        return path.is_dir() and any(path.iterdir())
+    except OSError:
+        return False
+
+
+def move_engine(old_root, new_root, progress=lambda done, total, name: None,
+                cancelled=lambda: False):
+    """Move the whole AI engine folder (engine, Python, models) to ``new_root``.
+
+    Every file is first copied into a staging folder next to ``new_root`` and its size
+    checked; only when all of it is in place is the staging folder renamed to
+    ``new_root`` and the old folder deleted. A failure or cancel removes the staging
+    folder and leaves the old engine untouched. The caller switches the setting only
+    after this returns. Returns ``{'files', 'bytes', 'old_removed'}``.
+    """
+    import uuid
+    old_root, new_root = Path(old_root), Path(new_root)
+    if not old_root.is_dir():
+        raise ValueError(f'There is no AI engine folder to move at {old_root}.')
+    if _is_link(old_root) or _is_link(new_root):
+        raise ValueError('The AI engine folder is a link to another place. Move it manually.')
+    old_real, new_real = old_root.resolve(), new_root.resolve()
+    if old_real == new_real:
+        return {'files': 0, 'bytes': 0, 'old_removed': False}
+    if new_real.is_relative_to(old_real) or old_real.is_relative_to(new_real):
+        raise ValueError('Choose a folder outside the current AI engine folder.')
+    if folder_has_files(new_root):
+        raise ValueError(f'{new_root} already contains files. Choose an empty folder.')
+
+    sources, folders = [], []
+    for current, dirs, files in os.walk(old_root):
+        current = Path(current)
+        for name in dirs + files:
+            if _is_link(current / name):
+                raise ValueError('The AI engine folder contains a link '
+                                 f'({current / name}). Move it manually.')
+        folders.extend(current / d for d in dirs)
+        sources.extend(current / f for f in files)
+    total = sum(p.stat().st_size for p in sources)
+    free = free_space_gb(new_root)
+    if free is not None and free * 1e9 < total + 1e9:
+        raise OSError(f'Not enough space: the AI engine needs about {total / 1e9:.0f} GB '
+                      f'but only {free:.0f} GB is free there.')
+
+    new_root.parent.mkdir(parents=True, exist_ok=True)
+    stage = new_root.with_name(new_root.name + '.moving-' + uuid.uuid4().hex[:8])
+    done = 0
+    try:
+        stage.mkdir()
+        for folder in folders:
+            (stage / folder.relative_to(old_root)).mkdir(parents=True, exist_ok=True)
+        for source in sources:
+            if cancelled():
+                raise Cancelled('Move cancelled. The AI engine stays in its old folder.')
+            rel = source.relative_to(old_root)
+            target = stage / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+            if target.stat().st_size != source.stat().st_size:
+                raise OSError(f'Copy check failed for {rel}. The AI engine stays in its old folder.')
+            done += source.stat().st_size
+            progress(done, total, str(rel))
+        if new_root.exists():
+            new_root.rmdir()          # empty (checked above); the staged folder takes its place
+        os.replace(stage, new_root)
+    except BaseException:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+    try:
+        shutil.rmtree(old_root)
+        old_removed = True
+    except OSError:
+        old_removed = False           # the new copy is complete; leftovers can be deleted by hand
+    return {'files': len(sources), 'bytes': total, 'old_removed': old_removed}
+
+
 # ---------------------------------------------------------------- installing the engine
 
 def _run(cmd, log, cancelled, cwd=None):
