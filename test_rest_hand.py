@@ -126,17 +126,17 @@ class AddingOne(unittest.TestCase):
             self.assertIn('Photo: ' + item['photo_name'], again)                  # the photo again, no file
             self.assertTrue(rest_hands.is_rest_hand(item))
             self.assertTrue(item['flip'])                       # mirrored: the left hand
-            self.assertEqual(item['layer'], 'under')
+            self.assertEqual(item['layer'], 'over')             # SPEC-001: On top (palm down) by default
 
             def over(dialog):
-                box = next(b for b in dialog.findChildren(QComboBox) if b.findData('over') >= 0)
-                box.setCurrentIndex(box.findData('over'))
+                box = next(b for b in dialog.findChildren(QComboBox) if b.findData('under') >= 0)
+                box.setCurrentIndex(box.findData('under'))
                 return QDialog.DialogCode.Accepted
             with mock.patch.object(QDialog, 'exec', over):
                 w.edit_overlay(item['id'])
-            self.assertEqual(item['layer'], 'over')
+            self.assertEqual(item['layer'], 'under')
             w.undo(); pump()
-            self.assertEqual(w.find_overlay(item['id'])['layer'], 'under')
+            self.assertEqual(w.find_overlay(item['id'])['layer'], 'over')
         finally:
             w.close()
 

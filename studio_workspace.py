@@ -397,7 +397,7 @@ class StageTimeline(QFrame):
     @property
     def CAM_H(self):
         """exp.123/136: Fixed camera (page moves) + as many Moving camera rows as needed."""
-        return self.CAM_ROW*(1+self._cam_lane_count()+(1 if self.items else 0))   # exp.147: + the Hand row
+        return self.CAM_ROW*(1+self._cam_lane_count()+(2 if self.items else 0))   # exp.147: + the Hand row; SPEC-001: + Resting hand
 
     def _cam_lanes(self):
         """exp.136 (the user): moving camera clips that overlap go on rows of their own, so
@@ -427,7 +427,7 @@ class StageTimeline(QFrame):
     def _moving_lane(self, i):
         """Row i (0 = the lowest); higher rows are drawn higher, like the tracks."""
         cam=self._camera_rect()
-        row=self._cam_lane_count()-1-int(i)+(1 if self._hand_over() else 0)
+        row=self._cam_lane_count()-1-int(i)+(2 if self._hand_over() else 0)    # SPEC-001: under Hand + Resting hand
         return QRectF(cam.left(),cam.top()+self.CAM_ROW*(1+row)+1,cam.width(),self.CAM_ROW-2)
 
     def _hand_row(self):
@@ -585,7 +585,7 @@ class StageTimeline(QFrame):
         need=self._content_height()
         if self.items:
             # Many tracks: the panel keeps a sensible height and the tracks scroll.
-            self.setMinimumHeight(min(max(104,need),230)); self.setMaximumHeight(max(140,need+20))
+            self.setMinimumHeight(min(max(104,need),230+self.CAM_ROW)); self.setMaximumHeight(max(140,need+20))   # SPEC-001: + the Resting hand row
         else:
             self.setMinimumHeight(max(104,need)); self.setMaximumHeight(max(140,need+20))
         self._update_bars()
@@ -794,13 +794,18 @@ class StageTimeline(QFrame):
 
     def _fixed_row(self):
         cam=self._camera_rect()
-        top=cam.top()+(self.CAM_ROW if self._hand_over() else 0.)
+        top=cam.top()+(self.CAM_ROW*2 if self._hand_over() else 0.)      # SPEC-001: under Hand + Resting hand
         return QRectF(cam.left(),top,cam.width(),self.CAM_ROW-1)
+
+    def _rest_row(self):
+        """SPEC-001: the blue Resting hand row, between Hand and Fixed camera (whole video)."""
+        cam=self._camera_rect()
+        return QRectF(cam.left(),cam.top()+self.CAM_ROW+1,cam.width(),self.CAM_ROW-2)
 
     def _moving_row(self):
         """All the Moving camera rows together."""
         cam=self._camera_rect()
-        top=cam.top()+self.CAM_ROW*(2 if self._hand_over() else 1)+1
+        top=cam.top()+self.CAM_ROW*(3 if self._hand_over() else 1)+1
         return QRectF(cam.left(),top,cam.width(),self.CAM_ROW*self._cam_lane_count()-1)
 
     def _paint_fixed_header(self, p, c, small):
@@ -811,9 +816,9 @@ class StageTimeline(QFrame):
         # exp.237: the Moving camera name sits in the middle of all its rows (not on the top one only)
         rows=[(self._fixed_row(),'Fixed camera'),
               (self._moving_lane(self._cam_lane_count()-1).united(self._moving_lane(0)),'Moving camera')]
-        if self.items: rows.append((self._hand_row(),'Hand'))
+        if self.items: rows+=[(self._hand_row(),'Hand'),(self._rest_row(),'Resting hand')]
         for row,text in rows:
-            self._draw_icon(p,'hand' if text=='Hand' else 'camera',QPointF(18,row.center().y()),c['muted'],13)
+            self._draw_icon(p,'hand' if text in ('Hand','Resting hand') else 'camera',QPointF(18,row.center().y()),c['muted'],13)
             p.setPen(QColor(c['muted']))
             p.drawText(QRectF(30,row.top()-2,self.HEADER-34,row.height()+4),
                        Qt.AlignmentFlag.AlignVCenter|Qt.AlignmentFlag.AlignLeft,text)
@@ -1105,7 +1110,18 @@ class StageTimeline(QFrame):
             return QRectF(row.left(),row.top()+6,row.width(),row.height()-12)
         return QRectF(self.LEFT,self._stack_bottom()+4+(self.LANE_H+3)*track,self._width(),self.LANE_H)
 
+    REST_BLUE='#2F80D6'               # SPEC-001: the Resting hand row's clips
+
+    @staticmethod
+    def _is_rest(item):
+        return item.get('kind')=='rest_hand'
+
     def _overlay_rect(self, item):
+        if self.items and self._is_rest(item):          # SPEC-001: on the Resting hand row
+            row=self._rest_row()
+            start=self.title_offset+float(item.get('start',0))
+            x0=self._x(start); x1=self._x(start+float(item.get('duration',3)))
+            return QRectF(x0,row.top()-1,max(8.,x1-x0),row.height()+2)
         lane=self._lane(int(item.get('track',0)))
         start=self.title_offset+float(item.get('start',0))
         x0=self._x(start); x1=self._x(start+float(item.get('duration',3)))
@@ -1124,8 +1140,10 @@ class StageTimeline(QFrame):
 
     def _overlay_at(self, pos):
         if self.locked: return None,None
-        if self.items and not self._tracks_area().contains(pos): return None,None   # exp.131: scrolled out of view
+        rest=bool(self.items) and self._rest_row().adjusted(0,-2,0,2).contains(pos)     # SPEC-001
+        if self.items and not rest and not self._tracks_area().contains(pos): return None,None   # exp.131: scrolled out of view
         for item in reversed(self.overlays):
+            if self.items and self._is_rest(item)!=rest: continue
             r=self._overlay_rect(item)
             if r.adjusted(-3,0,3,0).contains(pos):
                 if abs(pos.x()-r.right())<=self.EDGE: return item,'end'
@@ -1436,6 +1454,7 @@ class StageTimeline(QFrame):
             p.save(); p.setClipRect(QRectF(left,0,width,self.height()),Qt.ClipOperation.IntersectClip)   # exp.131: scrolled like the elements
             colour=QColor(c.get('accent_b','#4C42DE'))
             for item in self.overlays:
+                if self.items and self._is_rest(item): continue     # SPEC-001: on the Resting hand row
                 r=self._overlay_rect(item).adjusted(1,2,-1,-2)
                 chosen=item.get('id')==self.selected_overlay or item.get('id') in self.selected_overlays
                 fill=QColor('#8A8F98') if item.get('kind')=='eraser' else QColor(colour if item.get('kind')!='text' else QColor(c.get('erase','#E06A86')))
@@ -1554,6 +1573,31 @@ class StageTimeline(QFrame):
                 p.drawText(rect.adjusted(8,0,-8,0),Qt.AlignmentFlag.AlignVCenter|Qt.AlignmentFlag.AlignLeft,text)
         p.restore(); p.setFont(small)
 
+    def _paint_rest_clips(self, p, c):
+        """SPEC-001: the resting hand clips, blue, on their own row."""
+        rests=[o for o in self.overlays if self._is_rest(o)]
+        if not rests: return
+        p.save(); p.setClipRect(QRectF(self.LEFT,0,self._width(),self.height()))
+        font=QFont(self.font()); font.setPointSizeF(7.5); font.setBold(True); p.setFont(font)
+        for item in rests:
+            r=self._overlay_rect(item).adjusted(1,2,-1,-2)
+            chosen=item.get('id')==self.selected_overlay or item.get('id') in self.selected_overlays
+            fill=QColor(self.REST_BLUE); fill.setAlpha(235 if chosen else 190)
+            if int(item.get('track',0)) in self.text_hidden or item.get('off'): fill.setAlpha(70)
+            p.setPen(QPen(QColor('white') if chosen else fill.lighter(130),2 if chosen else 1)); p.setBrush(fill)
+            p.drawRoundedRect(r,5,5)
+            self._draw_icon(p,'hand',QPointF(r.left()+10,r.center().y()),'#FFFFFF',11)
+            if r.width()>40:
+                bits=[]
+                if item.get('path'): bits.append('moves')
+                if item.get('turn'): bits.append(f'turns {float(item["turn"]):+.0f}°')
+                if item.get('carry'): bits.append('carries')
+                text='Resting hand'+(': '+', '.join(bits) if bits else '')+(' (off)' if item.get('off') else '')
+                p.setPen(QColor('white'))
+                p.drawText(r.adjusted(19,0,-4,0),Qt.AlignmentFlag.AlignVCenter|Qt.AlignmentFlag.AlignLeft,
+                           p.fontMetrics().elidedText(text,Qt.TextElideMode.ElideRight,int(r.width()-24)))
+        p.restore()
+
     def _paint_tracks(self, p, c, small):
         """Whole video on tracks: the Camera row with its moves, then one row per track
         (the top row is empty: drag an element there to put it on a new track)."""
@@ -1566,6 +1610,9 @@ class StageTimeline(QFrame):
         for i in range(self._cam_lane_count()):              # exp.140: one row per line, like the tracks
             p.drawRoundedRect(self._moving_lane(i),5,5)
         if self.items:
+            p.drawRoundedRect(self._rest_row(),5,5)
+            self._paint_rest_clips(p,c)                   # SPEC-001
+            p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(c['track']))
             p.drawRoundedRect(self._hand_row(),5,5)
             p.save(); p.setClipRect(QRectF(self.LEFT,0,self._width(),self.height()))
             row=self._hand_row()
@@ -2075,9 +2122,11 @@ class StageTimeline(QFrame):
                 total=self._room() if self.items else (self._frozen or self.total()) if self.scene_segments else 1e6
                 start,length,track=start0,length0,track0
                 if part=='move':
-                    if self.items and abs(pos.x()-x0)<10: shift=0.     # exp.145: up/down keeps its time
+                    if self.items and abs(pos.x()-x0)<10 and not self._is_rest(item): shift=0.     # exp.145: up/down keeps its time
                     start=max(0.,min(total-.1,start0+shift))
-                    if self.items:          # exp.118: onto the element track under the mouse
+                    if self.items and self._is_rest(item):
+                        track=track0          # SPEC-001: it stays on the Resting hand row
+                    elif self.items:          # exp.118: onto the element track under the mouse
                         track=track0
                         for t in range(self.lanes()):
                             r=self._track_rect(t)
@@ -2093,7 +2142,7 @@ class StageTimeline(QFrame):
                     # exp.33 (the user, like Filmora): it snaps to the playhead and to the starts and
                     # ends of the other clips (elements, texts, stickers, cameras); a green line shows it
                     start,length=self._snap_clip(item.get('id'),part,start,length,px_per_sec)
-                if part=='move' and self.items:
+                if part=='move' and self.items and not self._is_rest(item):
                     # exp.140: like an element: a dashed copy until the mouse is let go.
                     if abs(pos.x()-x0)<4 and abs(pos.y()-y0)<4 and self._text_ghost is None:
                         event.accept(); return
@@ -2237,6 +2286,8 @@ class StageTimeline(QFrame):
             seconds=max(0.,self._sec(pos.x()))
             if self._moving_row().contains(pos):
                 self.camera_add.emit('',seconds);event.accept();return
+            if self._rest_row().contains(pos) and self._overlay_at(pos)[0] is None:
+                self.camera_add.emit('rest',seconds);event.accept();return      # SPEC-001: a resting hand clip there
             if self._hand_row().contains(pos):
                 oid=self._sticker_hand_at(pos)
                 if oid is not None:
@@ -4021,6 +4072,29 @@ def build_workspace(w, Canvas, BRAND_ICON):
     w.section_paint_hand.attach_switch(w.show_paint_hand,'Show the hand while it paints the colours.')
     w.section_move_hand.attach_switch(w.move_hand,'A hand carries the picture in on the Slide effects.')
     w.section_erase_hand.attach_switch(w.eraser_hand_on,'Show the eraser hand while it rubs drawings out.')
+    # SPEC-001 (the owner's left hand): its picture, its size and its clips (blue Resting hand row)
+    w.section_rest_hand=Section('Resting hand',tip='Your other hand: it rests on the page, holds the book, moves '
+                                'things or goes out of the way. Only seen during its clips (the blue Resting hand row).')
+    hand_l.addWidget(w.section_rest_hand)
+    rh=form_layout(); w.section_rest_hand.body.addLayout(rh)
+    w.rest_hand_name=caption('No picture yet: Add resting hand clip asks for one.')
+    rh.addRow('Picture',w.rest_hand_name)
+    w.rest_hand_choose=QPushButton('Choose picture…')
+    w.rest_hand_choose.setToolTip('A photo of your hand (a plain white background is taken out). Every resting hand '
+                                  'clip uses it.')
+    w.rest_hand_choose.clicked.connect(lambda checked=False: w.choose_rest_hand_photo())
+    rh.addRow('',w.rest_hand_choose)
+    w.rest_hand_size=w.number(5,90,34,1); w.rest_hand_size.setDecimals(0); w.rest_hand_size.setSuffix('%')
+    w.rest_hand_size.setToolTip('Width of the resting hand, as a share of the video width. Changes every resting '
+                                'hand clip.')
+    _rest_size_box,w.rest_hand_size_slider=compact_slider_row(w.rest_hand_size,5,90,tracking=False)
+    rh.addRow('Size',_rest_size_box)
+    w.rest_hand_size.valueChanged.connect(lambda *_: w.rest_hand_size_changed())
+    w.rest_hand_add=QPushButton('Add resting hand clip')
+    w.rest_hand_add.setToolTip('A clip at the playhead. Right after another resting hand clip, it carries on from '
+                               'where that one left the hand. Double-click the clip to move, turn or carry.')
+    w.rest_hand_add.clicked.connect(lambda checked=False: w.add_rest_hand_clip())
+    rh.addRow('',w.rest_hand_add)
     hand_l.addStretch(1)
     tabs.addTab(scroll_view(hand),'Hand')
 

@@ -109,7 +109,8 @@ def state_at(item, t):
     # exp.121: with no way out (None), it stays after its clip, like the drawings do, until
     # the camera moves to another page ('_until', worked out by the window from the timeline).
     until = start + length
-    if item.get('effect_out', 'None') == 'None' and not item.get('cut_end'):   # exp.208: cut (Ctrl+B) ends there
+    # SPEC-001 (the owner): a resting hand is seen only during its clip
+    if item.get('effect_out', 'None') == 'None' and not item.get('cut_end') and item.get('kind') != 'rest_hand':
         until = max(until, float(item.get('_until', until)))
     if t < start or t > until:
         return None
@@ -160,7 +161,7 @@ def shown_until(item):
         span = stickers.busy(item)
         if span is not None:
             end = max(end, span[1])
-    if item.get('effect_out', 'None') == 'None' and not item.get('cut_end'):
+    if item.get('effect_out', 'None') == 'None' and not item.get('cut_end') and item.get('kind') != 'rest_hand':
         end = max(end, float(item.get('_until', end)))
     return end
 
@@ -403,14 +404,17 @@ def _sticker_with_shadow(p, item, x, y, w, h, W, H, t, opacity, dx, dy, scale, r
     p.restore()
 
 
-def paint(frame, items, t, hands=True):
+def paint(frame, items, t, hands=True, size=None, transform=None):
     """Draw the overlays visible at t (seconds) onto `frame` (in place) and return it.
-    exp.29: hands=False: no hand drawing a sticker (the Drawing only export)."""
+    exp.29: hands=False: no hand drawing a sticker (the Drawing only export).
+    SPEC-001: size (W, H) of the page they are placed on and transform (page -> frame), to
+    draw straight onto the screen (a resting hand can go past the page's edge)."""
     if not items:
         return frame
     from PySide6.QtCore import QPointF, QRectF
     from PySide6.QtGui import QPainter
-    W, H = frame.width(), frame.height()
+    import rest_hands
+    W, H = size if size is not None else (frame.width(), frame.height())
     p = None
     for item in sorted(items, key=lambda i: (int(i.get('track', 0)), float(i.get('start', 0)))):
         if item.get('kind') == 'eraser':          # exp.186: not drawn on the screen (eraser_clips)
@@ -424,9 +428,19 @@ def paint(frame, items, t, hands=True):
         x, y, w, h = box(item, W, H)
         if w < 1 or h < 1:
             continue
+        # SPEC-001: a resting hand moves and turns along its path; what it carries goes with it
+        if rest_hands.is_rest_hand(item):
+            if rest_hands.gone(item, t):
+                continue
+            mx, my, turned = rest_hands.motion(item, t, W, H)
+        else:
+            mx, my, turned = rest_hands.carried(item, t, W, H)
+        x, y, rotation = x + mx, y + my, rotation + turned
         if p is None:
             p = QPainter(frame)
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform); p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            if transform is not None:
+                p.setWorldTransform(transform)
         if item.get('kind') == 'sticker' and shadow_of(item):      # exp.60: with its shadow
             _sticker_with_shadow(p, item, x, y, w, h, W, H, t, opacity, dx, dy, scale, rotation)
             continue

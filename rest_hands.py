@@ -14,7 +14,11 @@ import base64
 import uuid
 
 KIND = 'rest_hand'
-LAYERS = (('Under the pictures', 'under'), ('Over the pictures (under the writing hand)', 'over'))
+# SPEC-001: 'element' = under one chosen element ('under' = its uid, 'under_k' = its number)
+LAYERS = (('On top (palm down): over the pictures, under the writing hand', 'over'),
+          ('Under the pictures', 'under'),
+          ('Under one element (for example opening a book)', 'element'))
+SPEEDS = ('Smooth', 'Steady', 'Quick start', 'Slow start', 'Overshoot')
 POSES = ('On top of the page', 'Holding from below')
 
 
@@ -84,7 +88,7 @@ def load_photo(path):
     return png_data(cut_out(image)), Path(path).stem
 
 
-def new(data, name, start=0., duration=4., pose=POSES[0], layer='under'):
+def new(data, name, start=0., duration=4., pose=POSES[0], layer='over'):
     """A resting hand clip. On top of the page: the back of the hand from the lower left;
     holding from below: the palm, lower down. Mirrored (flip) by default."""
     below = pose == POSES[1]
@@ -98,7 +102,164 @@ def new(data, name, start=0., duration=4., pose=POSES[0], layer='under'):
 
 def layer_key(item):
     """Where a picture on top goes among the elements (exp.68): a resting hand under every
-    element, or over every element (still under the writing hand); others by their track."""
+    element, or over every element (still under the writing hand); others by their track.
+    SPEC-001: under one element: sorted with the hands under every element (goes_under
+    decides when it is drawn)."""
     if is_rest_hand(item):
-        return -10 ** 6 if item.get('layer', 'under') == 'under' else 10 ** 6
+        return 10 ** 6 if item.get('layer', 'under') == 'over' else -10 ** 6
     return int(item.get('track', 0) or 0)
+
+
+def under_element(item, elements):
+    """SPEC-001: the number of the element a resting hand goes under, or None."""
+    if not is_rest_hand(item) or item.get('layer') != 'element':
+        return None
+    import eraser_clips
+    return eraser_clips.target_of(dict(target=item.get('under'), target_k=item.get('under_k')), elements)
+
+
+def goes_under(item, k, order, elements, tracks):
+    """Is `item` drawn before element k (under it)? order: {element: its place in the drawing
+    order}. A resting hand under one element: under that element and every one drawn after it;
+    when that element is not on the page, under every element."""
+    if is_rest_hand(item) and item.get('layer') == 'element':
+        target = under_element(item, elements)
+        if target is None or target not in order:
+            return True
+        return order.get(k, (0, k)) >= order[target]
+    return layer_key(item) < tracks.get(k, 0)
+
+
+# ------------------------------------------------------------ SPEC-001: moving and turning
+
+def window(item):
+    """(from, to) seconds of its move and turn: between its Comes in and Goes out effects
+    (the same times overlays.state_at uses)."""
+    start, length = float(item.get('start', 0)), max(.05, float(item.get('duration', 3)))
+    tin = min(float(item.get('in_seconds', .5)), length / 2) if item.get('effect_in', 'None') != 'None' else 0.
+    tout = min(float(item.get('out_seconds', .4)), length / 2) if item.get('effect_out', 'None') != 'None' else 0.
+    a, b = start + tin, start + length - tout
+    return a, max(a + .05, b)
+
+
+def moves(item):
+    """Does it move or turn during its clip?"""
+    return bool(item.get('path')) or bool(float(item.get('turn', 0) or 0))
+
+
+def _line(item, W, H):
+    """Its way in screen pixels: from its spot through its points (shares of the page; also
+    outside it)."""
+    from frame_render import spline
+    pts = [(float(item.get('x', .5)) * W, float(item.get('y', .5)) * H)]
+    pts += [(float(x) * W, float(y) * H) for x, y in item.get('path') or ()]
+    return pts if item.get('line') == 'straight' else spline(pts)
+
+
+def motion(item, t, W, H):
+    """(dx, dy pixels from its spot, turn in degrees: + clockwise) at t. Before its move: its
+    spot; after it: its last point and full turn (kept to the end of the clip)."""
+    if not moves(item) or t is None:
+        return 0., 0., 0.
+    from frame_render import _glide_ease, _along_polyline
+    a, b = window(item)
+    e = _glide_ease(max(0., min(1., (float(t) - a) / (b - a))), item.get('how') or 'Smooth')
+    dx = dy = 0.
+    if item.get('path'):
+        line = _line(item, W, H)
+        px, py = _along_polyline(line, e)
+        dx, dy = px - line[0][0], py - line[0][1]
+    return dx, dy, float(item.get('turn', 0) or 0) * e
+
+
+def out_after(item):
+    """SPEC-001 (When it ends): after its move the hand is out of the picture (not drawn):
+    'out' always; 'auto' when its last point is off the page; 'page' never."""
+    path = item.get('path')
+    ends = item.get('ends') or 'auto'
+    if not path or ends == 'page':
+        return False
+    if ends == 'out':
+        return True
+    x, y = float(path[-1][0]), float(path[-1][1])
+    return x < 0 or x > 1 or y < 0 or y > 1
+
+
+def gone(item, t):
+    """Not drawn at t: it went out of the picture (out_after) and its move is over."""
+    return t is not None and out_after(item) and float(t) >= window(item)[1]
+
+
+def carried(item, t, W, H):
+    """SPEC-001 (carry): (dx, dy pixels, turn) of an element carried by resting hands
+    ('_carried': copies of those hand clips, put there by the window). It moves and turns with
+    each hand during that hand's move, around the hand, and stays where it was left."""
+    import math
+    hands = item.get('_carried')
+    if not hands or t is None:
+        return 0., 0., 0.
+    x0, y0 = float(item.get('x', .5)) * W, float(item.get('y', .5)) * H
+    cx, cy, total = x0, y0, 0.
+    for hand in sorted(hands, key=lambda h: window(h)[0]):
+        if float(t) < window(hand)[0]:
+            break
+        dx, dy, turn = motion(hand, t, W, H)
+        hx, hy = float(hand.get('x', .5)) * W, float(hand.get('y', .5)) * H
+        r = math.radians(turn)
+        vx, vy = cx - hx, cy - hy
+        cx = hx + dx + vx * math.cos(r) - vy * math.sin(r)
+        cy = hy + dy + vx * math.sin(r) + vy * math.cos(r)
+        total += turn
+    return cx - x0, cy - y0, total
+
+
+def mark_carried(items):
+    """SPEC-001: put on each carried element ('_carried') the resting hand clips that carry it
+    (the hand's 'carry' = the element's id). Done again whenever the clips are read."""
+    hands = {}
+    for o in items:
+        if is_rest_hand(o) and o.get('carry') and not o.get('off'):
+            hands.setdefault(o['carry'], []).append({k: o.get(k) for k in (
+                'start', 'duration', 'effect_in', 'effect_out', 'in_seconds', 'out_seconds',
+                'x', 'y', 'path', 'line', 'how', 'turn') if o.get(k) is not None})
+    for o in items:
+        if o.get('id') in hands and not is_rest_hand(o):
+            o['_carried'] = hands[o['id']]
+        else:
+            o.pop('_carried', None)
+
+
+def end_spot(item):
+    """(x, y, rotation) where its clip leaves the hand."""
+    path = item.get('path')
+    x, y = (float(path[-1][0]), float(path[-1][1])) if path else (float(item.get('x', .5)), float(item.get('y', .5)))
+    return x, y, float(item.get('rotation', 0) or 0) + float(item.get('turn', 0) or 0)
+
+
+def previous(items, item, near=.5):
+    """SPEC-001: the resting hand clip that ends right before `item` starts (within `near`
+    seconds, before or after), or None."""
+    start = float(item.get('start', 0))
+    best = None
+    for o in items:
+        if o is item or not is_rest_hand(o):
+            continue
+        end = float(o.get('start', 0)) + float(o.get('duration', 3))
+        if float(o.get('start', 0)) < start and abs(end - start) <= near:
+            if best is None or end > float(best.get('start', 0)) + float(best.get('duration', 3)):
+                best = o
+    return best
+
+
+def follow(before):
+    """SPEC-001: the fields of a clip that carries on from `before`: it starts when that one
+    ends, where it left the hand (spot and turn), with the same picture, size and layer, and
+    no Comes in effect (the hand is already there)."""
+    x, y, rotation = end_spot(before)
+    out = {k: before[k] for k in ('data', 'photo_name', 'pose', 'flip', 'size', 'layer', 'under', 'under_k')
+           if k in before}
+    out.update(x=round(x, 4), y=round(y, 4), start=round(float(before.get('start', 0)) + float(before.get('duration', 3)), 2),
+               effect_in='None')
+    if rotation:
+        out['rotation'] = round(rotation, 1)
+    return out

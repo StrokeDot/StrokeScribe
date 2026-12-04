@@ -219,18 +219,37 @@ def paint_texts(out, items, seconds, frames=None, place=None, view=None):
     groups = {}
     for o in shown:
         groups.setdefault(min(max(0, int(o.get('_page', 0) or 0)), len(frames) - 1), []).append(o)
-    painter = QPainter(out)
-    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    import rest_hands
+    from PySide6.QtGui import QTransform
     hands = []
     for k, group in groups.items():
         x, y, rw, rh = place(frames[k], view, w, h)
-        if rw < 2 or x > w or y > h or x + rw < 0 or y + rh < 0:
+        if not any(rest_hands.is_rest_hand(o) for o in group) and                 (rw < 2 or x > w or y > h or x + rw < 0 or y + rh < 0):
             continue
-        layer = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied); layer.fill(0)
-        overlays.paint(layer, group, seconds, hands=False)      # exp.30: the hand on the screen, below
-        painter.drawImage(QRectF(x, y, rw, rh), layer)
+        if rw < 2 or rh < 2:
+            continue
+        # SPEC-001: a resting hand is drawn straight onto the screen (it can go past the page's
+        # edge, out of the camera); the others on a page-sized picture as before. Same order.
+        ordered = sorted(group, key=lambda i: (int(i.get('track', 0)), float(i.get('start', 0))))
+        runs = []
+        for o in ordered:
+            rest = rest_hands.is_rest_hand(o)
+            if runs and runs[-1][0] == rest:
+                runs[-1][1].append(o)
+            else:
+                runs.append((rest, [o]))
+        for rest, run in runs:
+            if rest:
+                overlays.paint(out, run, seconds, hands=False, size=(w, h),
+                               transform=QTransform(rw / w, 0, 0, rh / h, x, y))
+                continue
+            layer = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied); layer.fill(0)
+            overlays.paint(layer, run, seconds, hands=False)      # exp.30: the hand on the screen, below
+            painter = QPainter(out)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            painter.drawImage(QRectF(x, y, rw, rh), layer)
+            painter.end()
         hands.append((group, (lambda px, py, x=x, y=y, rw=rw, rh=rh: (x + px * rw / w, y + py * rh / h))))
-    painter.end()
     for group, to_screen in hands:          # exp.30: the camera zooms the page, not the hand
         overlays.paint_hands(out, group, seconds, (w, h), to_screen)
     return out
@@ -428,7 +447,7 @@ def _page(world, lay, state, elements, view, width, height, titles=None, seconds
     sequence = sorted(set(finished) | set(active), key=lambda k: order.get(k, (0, k)))
     more_hands = []                     # exp.247: a move-in hand at the same time as the drawing hand
     for k in sequence:
-        under = [o for o in waiting if rest_hands.layer_key(o) < tracks.get(k, 0)]
+        under = [o for o in waiting if rest_hands.goes_under(o, k, order, elements, tracks)]   # SPEC-001
         if under:
             out = _texts(out, under, seconds, world, view)
             waiting = [o for o in waiting if o not in under]

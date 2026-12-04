@@ -1,4 +1,5 @@
 Written by: HENRY II · Date: 2026-12-04
+Updated by: HENRY II · Date: 2026-12-04 · What changed: owner chose to extend the existing exp.68 resting hand (not a new one)
 
 # SPEC-001: Hands that stay out of the camera, and the Resting hand
 Date: 2026-12-04 · Written by: HENRY II · Status: agreed
@@ -38,6 +39,11 @@ The owner draws with the right hand and the left hand rests, holds the book, or 
 - A built-in left-hand picture (the owner will give one; until then the drawing hand mirrored).
 - Keyboard shortcut for the resting hand.
 - More than one resting hand, or carrying several elements in one clip.
+
+## How it is built (owner's choice)
+- Extends the existing resting hand (exp.68: the hand+ button, kind 'rest_hand' clips). Old
+  clips keep working; they now sit on the blue Resting hand row in the whole video.
+- A clip's path runs between its Comes in and Goes out effects; Turn and Carry follow it.
 
 ## Answers to my questions
 - Q1 out rule -> yes, automatic, but always changeable by hand.

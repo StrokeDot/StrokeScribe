@@ -1,0 +1,70 @@
+Written by: HENRY II · Date: 2026-12-04
+
+# HANDOFF-007
+Date: 2026-12-04 · Written by: HENRY II · Previous: HANDOFF-006
+
+## What I did (exact files)
+1. Test isolation fix (commit b6ab38d). The owner saw 6 "camera" projects on Home. Cause:
+   test_camera_step opens a saved project, and on Windows that wrote the REAL
+   %APPDATA%\StrokeScribe\recent.json (it only set XDG_CONFIG_HOME). Fix: `preflight.config_path`
+   uses a temp folder when STROKESCRIBE_TEST_AUTODISCARD=1 and no STROKESCRIBE_CONFIG_DIR is set.
+   I removed the 6 temp entries from the owner's recent.json; backup:
+   `recent.json.bak-before-test-cleanup` next to it.
+2. SPEC-001 part 2, the resting hand. The owner chose to EXTEND the exp.68 resting hand
+   ("Extend it"); the spec has an Updated by line.
+   - `rest_hands.py`: LAYERS gains 'element' (under one element: `under` = element uid,
+     `under_k` = its number); new clips default to 'over' (On top, palm down). New:
+     `window` (move time = between Comes in and Goes out), `motion` (dx, dy px, turn),
+     `out_after` / `gone` (When it ends: auto / page / out), `carried` + `mark_carried`
+     (`_carried` on the carried overlay), `under_element` / `goes_under`, `end_spot`,
+     `previous`, `follow` (a new clip right after another carries on from it).
+   - `overlays.py`: `paint(..., size=None, transform=None)` applies motion / turn / carry and
+     skips a gone hand; a rest hand is never kept after its clip (state_at, shown_until).
+   - `timeline_render.py`: `paint_texts` draws resting hands straight onto the screen with the
+     page transform (not cut at the page edge), others as before, same order; `_page` uses
+     `goes_under`.
+   - `app.py`: `open_rest_hand_window` rewritten (MotionCanvas path editor, shape + speed, Turn,
+     Carries, Layer + Under, When it ends); `rest_hand_items`, `fill_rest_hand_panel`,
+     `choose_rest_hand_photo`, `rest_hand_size_changed`, `add_rest_hand_clip`; `add_rest_hand`
+     uses the panel size and follows the clip before it (then that clip's Goes out = None);
+     dragging a hand on the preview moves its path too; `mark_title_holds` calls `mark_carried`;
+     `add_camera_at('rest')`; single-element layers treat 'element' as under.
+   - `studio_workspace.py`: blue Resting hand row (`_rest_row`) between Hand and Fixed camera
+     (whole video only); `_overlay_rect` / `_overlay_at` / painting / dragging for rest clips;
+     double-click an empty spot on the row adds a clip. Hand panel: new "Resting hand" section
+     (closed): picture, Size (all clips), Add resting hand clip.
+   - `test_rest_hand_moves.py` (new, 13 tests).
+
+## Current state
+NOT PUSHED: 7210a6a, 034e937, 4981f71, 9e33c4a, 38db3be, b6ab38d, and this work (see git log).
+- Installed in the app folder with a ready note. Not launched; owner tests.
+- Tests: test_rest_hand_moves 13 OK; 20 overlay/timeline/sticker/rest-hand/track modules OK
+  (test_rest_hand updated: new clips are On top by default). Offscreen smoke of the window OK.
+- `AGENTS.md` still has the uncommitted rules-sync change (not mine; left alone).
+
+## Decisions and why
+- Rest hand clips stay overlays (kind 'rest_hand'): every render path (preview, whole video,
+  export) already draws overlays, so motion is added in one place (overlays.paint).
+- One move per clip (like Hand motion). Rest-then-move = two clips; a clip added right after
+  another carries on from it, so this is one click.
+- Carry works on stickers / pictures / texts (not drawn elements: they live in page layouts).
+- Off-page end with Auto: the hand is not drawn after its move (it went out; any camera move
+  cannot bring it back). Simpler than pushing it out per camera view, same result.
+- The row is whole-video only (where Hand / camera rows are). In This element the clips stay on
+  the text lanes as before.
+
+## Open problems
+- The path editor shows a blank page (not the drawing), and the turn is not previewed there.
+- When shipping: add test_local_update, test_hand_out_of_camera, test_engine_move,
+  test_rest_hand_moves to the two workflow test chains (2 places each).
+- Pre-existing: locked strokescribe.log error in tearDown of test_project_lifecycle / test_setup.
+
+## Next steps (in order)
+1. Owner tests: Hand panel → Resting hand → Choose picture, Add resting hand clip; double-click
+   the blue clip: add points past the page, Turn +90, Carries a sticker, Under one element.
+2. Owner's OK → push branch / PR.
+
+## Key files
+rest_hands.py, overlays.py (paint), timeline_render.py (paint_texts, _page), app.py
+(open_rest_hand_window and the rest_hand_* methods), studio_workspace.py (_rest_row,
+section_rest_hand), specs/SPEC-001.md
