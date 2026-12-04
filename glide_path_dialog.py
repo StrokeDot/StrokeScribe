@@ -13,7 +13,7 @@ import math
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QPushButton, QSlider,
-                               QVBoxLayout, QWidget)
+                               QVBoxLayout, QWidget, QApplication)
 
 ROOM = .3          # room around the picture (share of its size) for keyframes outside it
 
@@ -703,6 +703,25 @@ class HandMotionDialog(QDialog):
         buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.timer = QTimer(self); self.timer.timeout.connect(self._step)
+
+    def showEvent(self, event):
+        """The owner: the window was cut off at the bottom of the screen. It always fits inside the
+        screen it opens on (the picture shrinks first) and opens in its middle."""
+        super().showEvent(event)
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is None:
+            return
+        room = screen.availableGeometry()
+        frame = self.frameGeometry().size() - self.geometry().size()      # title bar and edges
+        free_h = room.height() - frame.height() - 8
+        extra = self.sizeHint().height() - self.canvas.minimumHeight()   # everything but the picture
+        self.canvas.setMinimumHeight(max(200, min(self.canvas.minimumHeight(), free_h - extra)))
+        self.canvas.setMinimumWidth(min(self.canvas.minimumWidth(), max(360, room.width() - 80)))
+        self.layout().activate()
+        self.resize(min(self.width(), room.width() - frame.width() - 8), min(self.height(), free_h))
+        g = self.frameGeometry()
+        g.moveCenter(room.center())
+        self.move(max(room.left(), g.left()), max(room.top(), g.top()))
 
     def _starts(self):
         movable, note = self.dots.get(self.starts.currentData() == 'free', (False, ''))
