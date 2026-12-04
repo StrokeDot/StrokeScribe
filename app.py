@@ -2072,37 +2072,104 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         self.fill_rest_hand_panel()
         return item
 
+    def rest_hand_view(self,item):
+        """SPEC-001: what the Resting hand window shows: the video at the clip's start (without the
+        hands and without this resting hand), the page's box there, and page <-> picture."""
+        from timeline_model import state_at
+        t=float(item.get('start',0))+.01
+        W=960; H=round(W*self.board_aspect())
+        self.mark_title_holds()
+        px,py,pw,ph=0.,0.,float(W),float(H)
+        try:
+            placed=self.text_view(t,W,H)
+            if placed is not None:
+                frames,place,view=placed
+                k=min(max(0,int(item.get('_page',0) or 0)),len(frames)-1)
+                px,py,pw,ph=place(frames[k],view,W,H)
+        except Exception as exc:
+            import applog; applog.error('Resting hand window: the page',exc)
+        hidden={j:self.scenes[j].get('hand_off') for j in range(len(self.scenes))}
+        for j in hidden: self.scenes[j]['hand_off']=True
+        self._scene_cache={}; self.__dict__.pop('_memo',None)
+        image=None
+        try:
+            others=[o for o in self.visible_titles() if o is not item]
+            image=self.timeline_frame(state_at(self.timeline_layout(),t),W,H,t,titles=others)
+        except Exception as exc:
+            import applog; applog.error('Resting hand window: the picture',exc)
+        finally:
+            for j,had in hidden.items():
+                if had: self.scenes[j]['hand_off']=had
+                else: self.scenes[j].pop('hand_off',None)
+            self._scene_cache={}; self.__dict__.pop('_memo',None)
+        if image is None or image.isNull():
+            image=QImage(W,H,QImage.Format.Format_ARGB32); image.fill(QColor('#FFFFFF'))
+        to_frame=lambda q: (px+float(q[0])*pw,py+float(q[1])*ph)
+        to_page=lambda q: [round((q[0]-px)/max(1.,pw),4),round((q[1]-py)/max(1.,ph),4)]
+        return dict(image=image,page_w=pw,to_frame=to_frame,to_page=to_page)
+
     def open_rest_hand_window(self,oid):
-        """exp.68: a resting hand's settings: its photo, pose, mirrored, its layer, how it comes and goes.
-        SPEC-001: and how it moves during its clip: a path (also past the page's edge), its speed,
-        a turn, an element it carries, and where it is when its move ends."""
-        import camera_clips, overlays, rest_hands
-        from glide_path_dialog import MotionCanvas
-        from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
-                                       QHBoxLayout, QLabel, QPushButton, QVBoxLayout)
+        """exp.68: a resting hand's settings. SPEC-001 (the owner: follow the design that is
+        already there): the Hand motion window (the video at that moment, its path, speed, Try,
+        Play, Delete) with the resting hand's own settings beside it: photo, pose, mirrored,
+        layer, how it comes and goes, turn, what it carries."""
+        import overlays, rest_hands
+        from glide_path_dialog import HandMotionDialog
+        from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QLabel, QPushButton
         item=self.find_overlay(oid)
         if item is None or not rest_hands.is_rest_hand(item): return None
-        dialog=QDialog(self); dialog.setWindowTitle('Resting hand'); dialog.setMinimumWidth(820)
-        outer=QVBoxLayout(dialog)
-        columns=QHBoxLayout(); outer.addLayout(columns,1)
-        form=QFormLayout(); columns.addLayout(form)
+        view=self.rest_hand_view(item)
+        to_frame,to_page=view['to_frame'],view['to_page']
+        spot=to_frame((item.get('x',.5),item.get('y',.5)))
+        def hand_picture(data,flip):
+            try:
+                w_px=max(8.,float(item.get('size',.34))*view['page_w'])
+                pic=overlays.picture(dict(item,data=data),w_px)
+                return (pic.mirrored(True,False) if flip else pic,(.5,.5),w_px)
+            except Exception:
+                return None
+        dialog=HandMotionDialog(self,view['image'],spot,[to_frame(q) for q in item.get('path') or ()],
+                                hand_picture(item.get('data'),item.get('flip',True)),
+                                float(item.get('start',0)),float(item.get('duration',3)),item.get('how') or 'Smooth',
+                                rest_hands.SPEEDS,[],begin=spot,back=False,line=item.get('line'),
+                                free_begin=True,ends=item.get('ends'))
+        dialog.setWindowTitle('Resting hand')
+        dialog.help_text.setText('Your other hand starts at its spot (green: drag it) and goes through the points '
+                                 'during its clip, between Comes in and Goes out: drag them anywhere, also outside '
+                                 'the video (the dashed edge). Right-click (or double-click) to add a point, '
+                                 'right-click a point to remove it. It stays at the last point (red). No points: it '
+                                 'rests at its spot (Back to the start removes them).')
+        dialog.canvas.movable_start=True; dialog.note.setText('')
+        dialog.form.setRowVisible(dialog.starts,False); dialog.form.setRowVisible(dialog.end,False)
+        dialog.ends.setEnabled(True)
+        dialog.ends.setToolTip('Auto: when its last point is off the page, it stays out of the picture, even when the '
+                               'camera moves; on the page, it stays there. Stays out of the camera: it disappears when '
+                               'its move ends. Stays with the page: it stays at its last point.')
+        dialog.ends_note.setText('Auto keeps a hand you sent off the page out of the picture, even when the camera '
+                                 'moves. Change it for this clip only.')
+        # the resting hand's own settings, in a second column (same rows and style as the first)
+        form=QFormLayout(); dialog.form_row.addLayout(form,1)
         photo=dict(data=item.get('data'),name=item.get('photo_name') or 'photo')
-        name=QLabel(photo['name'])
         other=QPushButton('Another photo…')
+        other.setToolTip('A photo of your hand (a plain white background is taken out).')
+        name=QLabel(photo['name']); name.setObjectName('muted')
+        flip=QCheckBox('Mirrored (a photo of the right hand becomes the left hand)')
+        flip.setChecked(bool(item.get('flip',True)))
+        def show_hand():
+            dialog.canvas.hand=hand_picture(photo['data'],flip.isChecked()); dialog.canvas.update()
         def another():
             path,_=QFileDialog.getOpenFileName(dialog,'Resting hand: a photo of the hand','',
                                                'Pictures (*.png *.jpg *.jpeg *.webp *.bmp)')
             if not path: return
             try:
-                photo['data'],photo['name']=rest_hands.load_photo(path); name.setText(photo['name'])
+                photo['data'],photo['name']=rest_hands.load_photo(path); name.setText(photo['name']); show_hand()
             except Exception as exc:
                 QMessageBox.warning(dialog,'Resting hand',f'This photo could not be used: {exc}')
         other.clicked.connect(lambda checked=False: another())
-        form.addRow('Photo',name); form.addRow('',other)
+        flip.toggled.connect(lambda *_: show_hand())
+        form.addRow('Photo',other); form.addRow('',name); form.addRow('',flip)
         pose=QComboBox(); pose.addItems(rest_hands.POSES); pose.setCurrentText(item.get('pose',rest_hands.POSES[0]))
         form.addRow('Pose',pose)
-        flip=QCheckBox('Mirrored (a photo of the right hand becomes the left hand)')
-        flip.setChecked(bool(item.get('flip',True))); form.addRow('',flip)
         layer=QComboBox()
         for label,data in rest_hands.LAYERS: layer.addItem(label,data)
         layer.setCurrentIndex(max(0,layer.findData(item.get('layer','under'))))
@@ -2116,50 +2183,18 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         element.setCurrentIndex(max(0,k0 if k0 is not None else 0))
         element.setToolTip('The element the hand goes under.')
         form.addRow('Under',element)
-        def _layer_rows(*_):
-            form.setRowVisible(element,layer.currentData()=='element')
-        layer.currentIndexChanged.connect(_layer_rows); _layer_rows()
+        layer.currentIndexChanged.connect(lambda *_: form.setRowVisible(element,layer.currentData()=='element'))
+        form.setRowVisible(element,layer.currentData()=='element')
         comes=QComboBox(); comes.addItems(overlays.EFFECTS); comes.setCurrentText(item.get('effect_in','Slide from bottom'))
         goes=QComboBox(); goes.addItems(overlays.EFFECTS); goes.setCurrentText(item.get('effect_out','Slide from bottom'))
         form.addRow('Comes in',comes); form.addRow('Goes out',goes)
-        # SPEC-001: how it moves during its clip
-        moves=QFormLayout(); columns.addLayout(moves,1)
-        help_text=QLabel('It starts at its spot (green; drag it). Double-click or right-click to add points: it goes '
-                         'through them during its clip, between Comes in and Goes out, and stays at the last one '
-                         '(red). Points can be outside the page (the dashed edge). No points: it rests at its spot.')
-        help_text.setWordWrap(True); moves.addRow(help_text)
-        W,H=(self.canvas.frame.width(),self.canvas.frame.height()) if getattr(self.canvas,'frame',None) is not None \
-            and not self.canvas.frame.isNull() else (1600,900)
-        blank=QImage(W,H,QImage.Format.Format_ARGB32); blank.fill(QColor('#FFFFFF'))
-        spot=(float(item.get('x',.5))*W,float(item.get('y',.5))*H)
-        canvas=MotionCanvas(blank,spot,spot,[(float(x)*W,float(y)*H) for x,y in item.get('path') or ()])
-        canvas.back=False; canvas.movable_start=True; canvas.setMinimumSize(560,330)
-        try:
-            hand_w=max(8.,float(item.get('size',.34))*W)
-            pic=overlays.picture(item,hand_w)
-            if item.get('flip',True): pic=pic.mirrored(True,False)
-            canvas.hand=(pic,(.5,.5),hand_w)
-        except Exception:
-            pass
-        moves.addRow(canvas)
-        shape=QComboBox(); shape.addItem('Curve through the points',None); shape.addItem('Straight from point to point','straight')
-        shape.setCurrentIndex(max(0,shape.findData(item.get('line'))))
-        speed=QComboBox(); speed.addItems(rest_hands.SPEEDS); speed.setCurrentText(item.get('how') or 'Smooth')
-        speed.setToolTip('Its speed. Smooth: eases out and gently into place; Steady: the same speed all the way; '
-                         'Quick start: darts off, then arrives slowly; Slow start: leaves slowly, then hurries.')
-        canvas.straight=item.get('line')=='straight'; canvas.style=speed.currentText()
-        shape.currentIndexChanged.connect(lambda *_: (setattr(canvas,'straight',shape.currentData()=='straight'),canvas.update()))
-        speed.currentTextChanged.connect(lambda text: (setattr(canvas,'style',text),canvas.update()))
-        how_row=QHBoxLayout(); how_row.addWidget(shape,1); how_row.addWidget(speed,1)
-        moves.addRow('How it moves',how_row)
-        clear=QPushButton('No points (rests at its spot)')
-        clear.clicked.connect(lambda checked=False: (canvas.keys.clear(),canvas.update()))
-        moves.addRow('',clear)
         turn=QDoubleSpinBox(); turn.setRange(-1080,1080); turn.setDecimals(0); turn.setSingleStep(15); turn.setSuffix('°')
         turn.setValue(float(item.get('turn',0) or 0))
         turn.setToolTip('How much it turns during its move: + clockwise, - counter-clockwise. It keeps that turn '
-                        'to the end of the clip.')
-        moves.addRow('Turn',turn)
+                        'to the end of the clip. Try or Play shows it.')
+        dialog.canvas.turn=turn.value()
+        turn.valueChanged.connect(lambda v: (setattr(dialog.canvas,'turn',v),dialog.canvas.update()))
+        form.addRow('Turn',turn)
         carry=QComboBox(); carry.addItem('Nothing',None)
         for o in self.overlays:
             if o is item or rest_hands.is_rest_hand(o) or o.get('kind')=='eraser': continue
@@ -2167,25 +2202,20 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         carry.setCurrentIndex(max(0,carry.findData(item.get('carry'))))
         carry.setToolTip('A sticker, picture or text that moves and turns with the hand during its move, and stays '
                          'where the hand leaves it.')
-        moves.addRow('Carries',carry)
-        ends=QComboBox()
-        for key,label in camera_clips.ENDS: ends.addItem(label,key)
-        ends.setCurrentIndex(max(0,ends.findData(item.get('ends') or 'auto')))
-        ends.setToolTip('Auto: when its last point is off the page, it stays out of the picture, even when the camera '
-                        'moves; on the page, it stays there. Stays out of the camera: it disappears when its move '
-                        'ends. Stays with the page: it stays at its last point.')
-        moves.addRow('When it ends',ends)
-        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject); outer.addWidget(buttons)
+        form.addRow('Carries',carry)
         try:
             if dialog.exec()!=QDialog.DialogCode.Accepted: return False
+            if dialog.deleted:
+                self.overlay_action(oid,'delete'); self.fill_rest_hand_panel()
+                return True
+            x,y=to_page(dialog.canvas.a)
             values=dict(data=photo['data'],photo_name=photo['name'],pose=pose.currentText(),flip=flip.isChecked(),
                         layer=layer.currentData(),effect_in=comes.currentText(),effect_out=goes.currentText(),
-                        x=round(canvas.a[0]/W,4),y=round(canvas.a[1]/H,4),
-                        path=[[round(x/W,4),round(y/H,4)] for x,y in canvas.keys] or None,
-                        line=shape.currentData(),how=speed.currentText() if canvas.keys else None,
+                        start=round(dialog.start.value(),2),duration=round(dialog.length.value(),2),x=x,y=y,
+                        path=[to_page(q) for q in dialog.canvas.keys] or None,
+                        line=dialog.shape.currentData(),how=dialog.how.currentText() if dialog.canvas.keys else None,
                         turn=round(turn.value(),1) or None,carry=carry.currentData(),
-                        ends=None if ends.currentData()=='auto' else ends.currentData())
+                        ends=None if dialog.ends.currentData()=='auto' else dialog.ends.currentData())
             if values['layer']=='element' and element.count():
                 k=element.currentData(); values.update(under=self.scenes[k].get('uid'),under_k=k)
             else:
@@ -2198,7 +2228,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             if v is None: item.pop(k,None)        # not set: the default (and old projects stay as they were)
             else: item[k]=v
         self.project_changes.mark_changed(); self.__dict__.pop('_memo',None)
-        self.sync_titles_timeline(); self.refresh()
+        self.sync_titles_timeline(force=True); self.refresh()
         self.status.setText('Resting hand changed. Ctrl+Z undoes it.')
         return True
 

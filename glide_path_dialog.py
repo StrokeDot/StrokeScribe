@@ -102,7 +102,12 @@ class PathCanvas(QWidget):
             hw = size * k; hh = hw * image.height() / max(1, image.width())
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             p.setOpacity(.92)
+            turn = float(getattr(self, 'turn', 0) or 0) * _glide_ease(self.try_at or 0., self.style)
+            if turn:                             # SPEC-001: a resting hand turns along its way
+                p.save(); p.translate(c); p.rotate(turn); p.translate(-c)
             p.drawImage(QRectF(c.x() - gx * hw, c.y() - gy * hh, hw, hh), image)
+            if turn:
+                p.restore()
             p.setOpacity(1.)
         elif self.try_at is not None:
             p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor('#ffd166')); p.drawEllipse(c, 8, 8)
@@ -611,7 +616,9 @@ class HandMotionDialog(QDialog):
                            'hand starts from there), or goes back to where it started (green). No picture is needed.')
         help_text.setWordWrap(True)
         layout.addWidget(help_text)
+        self.help_text = help_text
         form = QFormLayout()
+        self.form = form                  # SPEC-001: the Resting hand window adds its own rows
 
         def number(value, low, high):
             box = QDoubleSpinBox(); box.setRange(low, high); box.setSingleStep(.1); box.setDecimals(1)
@@ -660,7 +667,10 @@ class HandMotionDialog(QDialog):
         form.addRow('', ends_note)
         self.ends.setEnabled(not back)
         self.end.currentIndexChanged.connect(lambda i: self.ends.setEnabled(i == 0))
-        layout.addLayout(form)
+        self.ends_note = ends_note
+        self.form_row = QHBoxLayout()     # SPEC-001: room for a second column (Resting hand)
+        self.form_row.addLayout(form, 1)
+        layout.addLayout(self.form_row)
         self.note = QLabel(''); self.note.setWordWrap(True); self.note.setObjectName('muted')
         layout.addWidget(self.note)
         origin = begin if begin is not None else home

@@ -35,6 +35,12 @@ Date: 2026-12-04 · Written by: HENRY II · Previous: HANDOFF-006
      (closed): picture, Size (all clips), Add resting hand clip.
    - `test_rest_hand_moves.py` (new, 13 tests).
 
+3. Owner: "If you already see a design FOLLOW IT." Resting hand section got the header switch
+   (all clips on/off) and picture like the other hands (`rest_hand_switched`). The clip window
+   is now the Hand motion window itself (`HandMotionDialog` + a second column of resting-hand
+   rows; `rest_hand_view` = the real video frame at the clip's start). HandMotionDialog keeps
+   `self.form`, `self.form_row`, `self.help_text`, `self.ends_note`; PathCanvas previews `turn`.
+
 ## Current state
 NOT PUSHED: 7210a6a, 034e937, 4981f71, 9e33c4a, 38db3be, b6ab38d, and this work (see git log).
 - Installed in the app folder with a ready note. Not launched; owner tests.
@@ -54,7 +60,6 @@ NOT PUSHED: 7210a6a, 034e937, 4981f71, 9e33c4a, 38db3be, b6ab38d, and this work 
   the text lanes as before.
 
 ## Open problems
-- The path editor shows a blank page (not the drawing), and the turn is not previewed there.
 - When shipping: add test_local_update, test_hand_out_of_camera, test_engine_move,
   test_rest_hand_moves to the two workflow test chains (2 places each).
 - Pre-existing: locked strokescribe.log error in tearDown of test_project_lifecycle / test_setup.
