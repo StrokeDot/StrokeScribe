@@ -233,6 +233,10 @@ def winget_install(tool, output=None):
 def config_path():
     """Small JSON settings file (level choice, show-at-startup)."""
     base = os.environ.get('STROKESCRIBE_CONFIG_DIR')
+    if not base and os.environ.get('STROKESCRIBE_TEST_AUTODISCARD') == '1':
+        # automated tests never touch the owner's real settings or recent projects
+        import tempfile
+        base = os.environ['STROKESCRIBE_CONFIG_DIR'] = tempfile.mkdtemp(prefix='strokescribe-test-config-')
     if base:
         root = Path(base)
     elif sys.platform == 'win32' and os.environ.get('APPDATA'):
