@@ -92,7 +92,8 @@ def main():
             window.show_home()          # exp.107: start on Home, not in a project
             if reopen is not None:
                 stage('Reopening project: '+str(reopen))
-                QTimer.singleShot(0, lambda: window.home_open(str(reopen)))
+                # after the window is on the screen at its full size (the Opening card covers all of it)
+                QTimer.singleShot(400, lambda: window.home_open(str(reopen)))
         window.close_to_home=True       # exp.109: X in a project goes back to Home
         def shown():
             # exp.130: how long starting took, in the user's log (to make it faster).

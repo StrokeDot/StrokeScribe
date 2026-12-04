@@ -3869,6 +3869,9 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         home=getattr(self,'home',None)
         if home is not None and obj is self.centralWidget() and event.type()==QEvent.Type.Resize:
             home.setGeometry(obj.rect())
+            card=getattr(self,'loading_card',None)       # the owner: the Opening card covered only part
+            if card is not None and card.isVisible():    # of the window (sized before it was full size)
+                card.setGeometry(obj.rect())
         return super().eventFilter(obj,event)
 
     def with_thumbs(self,data):
