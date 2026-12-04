@@ -432,7 +432,9 @@ def paint(frame, items, t, hands=True, size=None, transform=None):
         if rest_hands.is_rest_hand(item):
             if rest_hands.gone(item, t):
                 continue
-            mx, my, turned = rest_hands.motion(item, t, W, H)
+            mx, my, turned, sized = rest_hands.pose_at(item, t, W, H)
+            if sized != 1.:              # a keyframe's size: around the hand's middle
+                x, y, w, h = x + w / 2 - w * sized / 2, y + h / 2 - h * sized / 2, w * sized, h * sized
         else:
             mx, my, turned = rest_hands.carried(item, t, W, H)
         x, y, rotation = x + mx, y + my, rotation + turned

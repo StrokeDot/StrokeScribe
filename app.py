@@ -2121,14 +2121,26 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         view=self.rest_hand_view(item)
         to_frame,to_page=view['to_frame'],view['to_page']
         spot=to_frame((item.get('x',.5),item.get('y',.5)))
+        # SPEC-001 (the owner): keyframes remember place, turn and size (old clips: worked out once)
+        known=rest_hands.keyframes(item)
+        if item.get('path'):
+            filled=[k for k in known]
+            for i in range(1,len(filled)):
+                if filled[i] is None:
+                    j=next(j for j in range(i+1,len(filled)) if filled[j] is not None)
+                    f=1./(j-i+1); filled[i]=tuple(filled[i-1][n]+(filled[j][n]-filled[i-1][n])*f for n in (0,1))
+            keys=[tuple(to_frame(q[:2]))+tuple(filled[i+1]) for i,q in enumerate(item['path'])]
+        else:
+            keys=[]
+        pose=dict(rot=float(item.get('rotation',0) or 0),size=float(item.get('size',.34)))   # its spot (green)
         def hand_picture(data,flip):
             try:
-                w_px=max(8.,float(item.get('size',.34))*view['page_w'])
+                w_px=max(8.,pose['size']*view['page_w'])
                 pic=overlays.picture(dict(item,data=data),w_px)
                 return (pic.mirrored(True,False) if flip else pic,(.5,.5),w_px)
             except Exception:
                 return None
-        dialog=HandMotionDialog(self,view['image'],spot,[to_frame(q) for q in item.get('path') or ()],
+        dialog=HandMotionDialog(self,view['image'],spot,keys,
                                 hand_picture(item.get('data'),item.get('flip',True)),
                                 float(item.get('start',0)),float(item.get('duration',3)),item.get('how') or 'Smooth',
                                 rest_hands.SPEEDS,[],begin=spot,back=False,line=item.get('line'),
@@ -2137,9 +2149,10 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         dialog.help_text.setText('Your other hand starts at its spot (green: drag it) and goes through the points '
                                  'during its clip, between Comes in and Goes out: drag them anywhere, also outside '
                                  'the video (the dashed edge). Right-click (or double-click) to add a point, '
-                                 'right-click a point to remove it. It stays at the last point (red). No points: it '
-                                 'rests at its spot (Back to the start removes them).')
-        dialog.canvas.movable_start=True; dialog.note.setText('')
+                                 'right-click a point to remove it. It stays at the last point (red). Each point is a '
+                                 'keyframe: click it to give it its own Turn and Size. No points: it rests at its spot '
+                                 '(Back to the start removes them). Try and Play show the whole clip.')
+        dialog.canvas.movable_start=True; dialog.note.setText(''); dialog.canvas.min_keys=0
         dialog.form.setRowVisible(dialog.starts,False); dialog.form.setRowVisible(dialog.end,False)
         dialog.ends.setEnabled(True)
         dialog.ends.setToolTip('Auto: when its last point is off the page, it stays out of the picture, even when the '
@@ -2168,8 +2181,8 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         other.clicked.connect(lambda checked=False: another())
         flip.toggled.connect(lambda *_: show_hand())
         form.addRow('Photo',other); form.addRow('',name); form.addRow('',flip)
-        pose=QComboBox(); pose.addItems(rest_hands.POSES); pose.setCurrentText(item.get('pose',rest_hands.POSES[0]))
-        form.addRow('Pose',pose)
+        pose_box=QComboBox(); pose_box.addItems(rest_hands.POSES); pose_box.setCurrentText(item.get('pose',rest_hands.POSES[0]))
+        form.addRow('Pose',pose_box)
         layer=QComboBox()
         for label,data in rest_hands.LAYERS: layer.addItem(label,data)
         layer.setCurrentIndex(max(0,layer.findData(item.get('layer','under'))))
@@ -2188,13 +2201,47 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         comes=QComboBox(); comes.addItems(overlays.EFFECTS); comes.setCurrentText(item.get('effect_in','Slide from bottom'))
         goes=QComboBox(); goes.addItems(overlays.EFFECTS); goes.setCurrentText(item.get('effect_out','Slide from bottom'))
         form.addRow('Comes in',comes); form.addRow('Goes out',goes)
+        chosen=QLabel(''); chosen.setObjectName('muted'); chosen.setWordWrap(True)
+        form.addRow('Keyframe',chosen)
         turn=QDoubleSpinBox(); turn.setRange(-1080,1080); turn.setDecimals(0); turn.setSingleStep(15); turn.setSuffix('°')
-        turn.setValue(float(item.get('turn',0) or 0))
-        turn.setToolTip('How much it turns during its move: + clockwise, - counter-clockwise. It keeps that turn '
-                        'to the end of the clip. Try or Play shows it.')
-        dialog.canvas.turn=turn.value()
-        turn.valueChanged.connect(lambda v: (setattr(dialog.canvas,'turn',v),dialog.canvas.update()))
+        turn.setToolTip('How much the hand is turned at the chosen keyframe: + clockwise, - counter-clockwise. '
+                        'Between keyframes it turns smoothly.')
         form.addRow('Turn',turn)
+        size=QDoubleSpinBox(); size.setRange(3,150); size.setDecimals(0); size.setSuffix('%')
+        size.setToolTip('How big the hand is at the chosen keyframe (share of the video width). Between keyframes '
+                        'it changes smoothly. The green spot\'s size is the clip\'s size.')
+        form.addRow('Size',size)
+        canvas=dialog.canvas
+        def key_values(i):
+            if i<0 or i>=len(canvas.keys): return pose['rot'],pose['size']
+            q=canvas.keys[i]
+            if len(q)<4:                      # a new point: what the hand has there now
+                prev=key_values(i-1)
+                q=tuple(q[:2])+(prev[0],prev[1]/max(1e-6,pose['size'])); canvas.keys[i]=q
+            return float(q[2]),float(q[3])*pose['size']
+        def show_key(i):
+            rot,sz=key_values(i)
+            for box,v in ((turn,rot),(size,sz*100)):
+                box.blockSignals(True); box.setValue(v); box.blockSignals(False)
+            chosen.setText('The green spot (where it starts)' if i<0 or i>=len(canvas.keys) else
+                           f'Point {i+1} of {len(canvas.keys)}'+(' (the last, red)' if i==len(canvas.keys)-1 else ''))
+            live_item=live()
+            if live_item is not None:        # Try shows the hand at that keyframe
+                t=rest_hands.key_time(live_item,i+1 if 0<=i<len(canvas.keys) else 0)
+                dialog.slider.setValue(round(1000*(t-dialog.start.value())/max(.1,dialog.length.value())))
+            canvas.update()
+        def key_changed(*_):
+            i=canvas.selected
+            if i<0 or i>=len(canvas.keys):
+                old=pose['size']; pose['rot']=turn.value(); pose['size']=size.value()/100.
+                if abs(old-pose['size'])>1e-9:   # the keyframes keep their own size on the screen
+                    canvas.keys=[tuple(q[:2])+((q[2],q[3]*old/pose['size']) if len(q)>=4 else ()) for q in canvas.keys]
+                show_hand()
+            else:
+                q=canvas.keys[i]; canvas.keys[i]=tuple(q[:2])+(turn.value(),size.value()/100./max(1e-6,pose['size']))
+            canvas.update()
+        turn.valueChanged.connect(key_changed); size.valueChanged.connect(key_changed)
+        canvas.on_select=show_key
         carry=QComboBox(); carry.addItem('Nothing',None)
         for o in self.overlays:
             if o is item or rest_hands.is_rest_hand(o) or o.get('kind')=='eraser': continue
@@ -2203,18 +2250,52 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         carry.setToolTip('A sticker, picture or text that moves and turns with the hand during its move, and stays '
                          'where the hand leaves it.')
         form.addRow('Carries',carry)
+        def live():
+            """The clip as the window has it now (for Try and Play)."""
+            try:
+                x,y=to_page(canvas.a)
+                for i in range(len(canvas.keys)): key_values(i)
+                out=dict(item,start=dialog.start.value(),duration=dialog.length.value(),x=x,y=y,
+                         path=[to_page(q[:2])+[float(q[2]),float(q[3])] for q in canvas.keys],
+                         line=dialog.shape.currentData(),how=dialog.how.currentText(),rotation=pose['rot'],
+                         size=pose['size'],effect_in=comes.currentText(),effect_out=goes.currentText())
+                if canvas.keys: out.pop('turn',None)
+                return out
+            except Exception:
+                return None
+        def place_at(u):
+            """SPEC-001: where and how the hand is at u (0..1 of its clip): its effects, keyframes,
+            turn and size, as in the video."""
+            it=live()
+            if it is None: return None
+            t=it['start']+(u if u is not None else 0.)*it['duration']
+            if u is None: t=rest_hands.key_time(it,canvas.selected+1 if 0<=canvas.selected<len(canvas.keys) else 0)
+            state=overlays.state_at(it,min(t,it['start']+it['duration']-1e-3))
+            opacity,ex,ey,scale,spin=state if state is not None else (0.,0.,0.,1.,0.)
+            if rest_hands.gone(it,t): opacity=0.
+            pw=view['page_w']; ph=pw*view['image'].height()/max(1,view['image'].width())
+            px,py=to_frame((it['x'],it['y']))
+            ox,oy=to_frame((0.,0.)); ux,uy=to_frame((1.,1.)); pw,ph=ux-ox,uy-oy
+            dx,dy,dturn,factor=rest_hands.pose_at(it,t,pw,ph)
+            return (px+dx+ex*pw,py+dy+ey*ph,pose['rot']+dturn+spin,factor*scale,opacity)
+        canvas.place_at=place_at
+        comes.currentTextChanged.connect(lambda *_: canvas.update())
+        goes.currentTextChanged.connect(lambda *_: canvas.update())
+        show_key(-1)
         try:
             if dialog.exec()!=QDialog.DialogCode.Accepted: return False
             if dialog.deleted:
                 self.overlay_action(oid,'delete'); self.fill_rest_hand_panel()
                 return True
             x,y=to_page(dialog.canvas.a)
-            values=dict(data=photo['data'],photo_name=photo['name'],pose=pose.currentText(),flip=flip.isChecked(),
+            for i in range(len(canvas.keys)): key_values(i)
+            values=dict(data=photo['data'],photo_name=photo['name'],pose=pose_box.currentText(),flip=flip.isChecked(),
                         layer=layer.currentData(),effect_in=comes.currentText(),effect_out=goes.currentText(),
                         start=round(dialog.start.value(),2),duration=round(dialog.length.value(),2),x=x,y=y,
-                        path=[to_page(q) for q in dialog.canvas.keys] or None,
-                        line=dialog.shape.currentData(),how=dialog.how.currentText() if dialog.canvas.keys else None,
-                        turn=round(turn.value(),1) or None,carry=carry.currentData(),
+                        path=[to_page(q[:2])+[round(float(q[2]),1),round(float(q[3]),3)] for q in canvas.keys] or None,
+                        line=dialog.shape.currentData(),how=dialog.how.currentText() if canvas.keys else None,
+                        rotation=round(pose['rot'],1) or None,size=round(pose['size'],3),
+                        turn=None if canvas.keys else item.get('turn'),carry=carry.currentData(),
                         ends=None if dialog.ends.currentData()=='auto' else dialog.ends.currentData())
             if values['layer']=='element' and element.count():
                 k=element.currentData(); values.update(under=self.scenes[k].get('uid'),under_k=k)

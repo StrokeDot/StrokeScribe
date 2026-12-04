@@ -41,6 +41,15 @@ Date: 2026-12-04 · Written by: HENRY II · Previous: HANDOFF-006
    rows; `rest_hand_view` = the real video frame at the clip's start). HandMotionDialog keeps
    `self.form`, `self.form_row`, `self.help_text`, `self.ends_note`; PathCanvas previews `turn`.
 
+4. Owner: keyframes "the same way HOW HAND IN MOTION WORK"; a keyframe remembers place, turn,
+   size; resting hand only; old points become keyframes. A path point is [x, y] or
+   [x, y, rotation, size factor] (`rest_hands.keyframes`, `pose_at`, `key_time`; old `turn` still
+   read). The window (Hand motion's MotionCanvas): click a point -> Keyframe / Turn / Size rows;
+   `canvas.place_at` makes Try / Play show the whole clip (effects, keyframes, turn, size);
+   `MotionCanvas.on_select / selected / min_keys`; dragging keeps a key's turn and size.
+   The window fits after it is on screen (`_fit_screen`, title bar known). Restart now: the
+   Opening card follows the window size; reopen waits 400 ms.
+
 ## Current state
 NOT PUSHED: 7210a6a, 034e937, 4981f71, 9e33c4a, 38db3be, b6ab38d, and this work (see git log).
 - Installed in the app folder with a ready note. Not launched; owner tests.

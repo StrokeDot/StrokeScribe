@@ -143,33 +143,92 @@ def window(item):
 
 
 def moves(item):
-    """Does it move or turn during its clip?"""
+    """Does it move, turn or change size during its clip?"""
     return bool(item.get('path')) or bool(float(item.get('turn', 0) or 0))
 
 
 def _line(item, W, H):
-    """Its way in screen pixels: from its spot through its points (shares of the page; also
+    """Its way in screen pixels: from its spot through its keyframes (shares of the page; also
     outside it)."""
+    return _way(item, W, H)[0]
+
+
+def _way(item, W, H):
+    """(the way in screen pixels, where each keyframe is along it: 0 = its spot .. 1 = the last)."""
+    import math
     from frame_render import spline
     pts = [(float(item.get('x', .5)) * W, float(item.get('y', .5)) * H)]
-    pts += [(float(x) * W, float(y) * H) for x, y in item.get('path') or ()]
-    return pts if item.get('line') == 'straight' else spline(pts)
+    pts += [(float(q[0]) * W, float(q[1]) * H) for q in item.get('path') or ()]
+    straight = item.get('line') == 'straight' or len(pts) <= 2
+    line = pts if straight else spline(pts)
+    per = 1 if straight else (len(line) - 1) // max(1, len(pts) - 1)    # spline: the same steps per piece
+    lengths = [0.]
+    for p, q in zip(line, line[1:]):
+        lengths.append(lengths[-1] + math.hypot(q[0] - p[0], q[1] - p[1]))
+    total = lengths[-1] or 1.
+    at = [min(1., lengths[min(len(lengths) - 1, k * per)] / total) for k in range(len(pts))]
+    if lengths[-1] <= 1e-9:              # all on one spot: spread evenly (a turn or size on the spot)
+        at = [k / max(1, len(pts) - 1) for k in range(len(pts))]
+    return line, at
+
+
+def keyframes(item):
+    """SPEC-001 (the owner: keyframes remember place, turn and size): [(rotation, size)] for its
+    spot and each keyframe. A keyframe is [x, y] or [x, y, rotation, size factor]; one without
+    its own values gets them from the keyframes around it (old clips: from the spot's rotation to
+    rotation + Turn, the clip's size), so old clips move as they did."""
+    rot0 = float(item.get('rotation', 0) or 0)
+    keys = [(rot0, 1.)] + [((float(q[2]), float(q[3])) if len(q) >= 4 else None) for q in item.get('path') or ()]
+    if len(keys) > 1 and keys[-1] is None:
+        keys[-1] = (rot0 + float(item.get('turn', 0) or 0), 1.)
+    return keys
+
+
+def pose_at(item, t, W, H):
+    """(dx, dy pixels from its spot, turn in degrees from its spot's (+ clockwise), size factor) at
+    t. Before its move: its spot; after it: its last keyframe (kept to the end of the clip)."""
+    if not moves(item) or t is None:
+        return 0., 0., 0., 1.
+    from frame_render import _glide_ease, _along_polyline
+    a, b = window(item)
+    e = max(0., min(1., _glide_ease(max(0., min(1., (float(t) - a) / (b - a))), item.get('how') or 'Smooth')))
+    line, at = _way(item, W, H)
+    if item.get('path'):
+        px, py = _along_polyline(line, e)
+        dx, dy = px - line[0][0], py - line[0][1]
+    else:
+        dx = dy = 0.
+        at = [0., 1.]
+    keys = keyframes(item) if item.get('path') else [(float(item.get('rotation', 0) or 0), 1.),
+                                                     (float(item.get('rotation', 0) or 0) + float(item.get('turn', 0) or 0), 1.)]
+    known = [(f, k) for f, k in zip(at, keys) if k is not None]
+    lo = max((fk for fk in known if fk[0] <= e + 1e-9), key=lambda fk: fk[0], default=known[0])
+    hi = min((fk for fk in known if fk[0] >= e - 1e-9), key=lambda fk: fk[0], default=known[-1])
+    w = 0. if hi[0] - lo[0] <= 1e-9 else (e - lo[0]) / (hi[0] - lo[0])
+    rot = lo[1][0] + (hi[1][0] - lo[1][0]) * w
+    size = lo[1][1] + (hi[1][1] - lo[1][1]) * w
+    return dx, dy, rot - keys[0][0], size
 
 
 def motion(item, t, W, H):
-    """(dx, dy pixels from its spot, turn in degrees: + clockwise) at t. Before its move: its
-    spot; after it: its last point and full turn (kept to the end of the clip)."""
-    if not moves(item) or t is None:
-        return 0., 0., 0.
-    from frame_render import _glide_ease, _along_polyline
+    """(dx, dy pixels from its spot, turn in degrees: + clockwise) at t (pose_at without the size)."""
+    return pose_at(item, t, W, H)[:3]
+
+
+def key_time(item, k):
+    """Seconds when it is at keyframe k (0 = its spot) during its move."""
+    from frame_render import _glide_ease
     a, b = window(item)
-    e = _glide_ease(max(0., min(1., (float(t) - a) / (b - a))), item.get('how') or 'Smooth')
-    dx = dy = 0.
-    if item.get('path'):
-        line = _line(item, W, H)
-        px, py = _along_polyline(line, e)
-        dx, dy = px - line[0][0], py - line[0][1]
-    return dx, dy, float(item.get('turn', 0) or 0) * e
+    if not item.get('path'):
+        return a
+    at = _way(item, 1000., 1000. * .5625)[1]
+    want = at[min(k, len(at) - 1)]
+    lo, hi = 0., 1.
+    for _ in range(40):                  # the speed curve backwards (it only goes up)
+        mid = (lo + hi) / 2
+        if _glide_ease(mid, item.get('how') or 'Smooth') < want: lo = mid
+        else: hi = mid
+    return a + (b - a) * hi
 
 
 def out_after(item):

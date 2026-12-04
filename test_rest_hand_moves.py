@@ -72,6 +72,28 @@ class MotionTests(unittest.TestCase):
         self.assertGreater(QColor(out.pixel(825, 250)).alpha(), 200)
 
 
+class KeyframeTests(unittest.TestCase):
+    """The owner: keyframes remember place, turn and size (Hand motion's points, with more)."""
+    def test_each_keyframe_has_its_turn_and_size(self):
+        h = hand(path=[[.4, .5, 90., 1.], [.6, .5, 90., 2.]], how='Steady', line='straight')
+        dx, dy, turn, size = rest_hands.pose_at(h, 12., W, H)          # half way: at the first keyframe
+        self.assertAlmostEqual(dx, 200., delta=1); self.assertAlmostEqual(turn, 90., delta=.5)
+        self.assertAlmostEqual(size, 1., delta=.01)
+        self.assertAlmostEqual(rest_hands.pose_at(h, 14., W, H)[3], 2.)
+        self.assertAlmostEqual(rest_hands.key_time(h, 1), 12., delta=.01)
+
+    def test_old_clip_turn_still_works(self):
+        h = hand(path=[[.6, .5], [1., .5]], turn=60, how='Steady')
+        self.assertAlmostEqual(rest_hands.pose_at(h, 14., W, H)[2], 60.)
+        self.assertEqual(rest_hands.keyframes(h), [(0., 1.), None, (60., 1.)])
+
+    def test_size_is_drawn(self):
+        out = QImage(W, H, QImage.Format.Format_ARGB32_Premultiplied); out.fill(0)
+        h = hand(path=[[.5, .5, 0., 3.]], how='Steady', x=.5, size=.04)      # 40 px -> 120 px
+        overlays.paint(out, [h], 14., hands=False)
+        self.assertGreater(QColor(out.pixel(555, 250)).alpha(), 200)
+
+
 class CarryTests(unittest.TestCase):
     def test_carried_element_turns_around_the_hand_and_stays(self):
         h = hand(x=.5, y=.5, turn=90, carry='s1', id='h1')

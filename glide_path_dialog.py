@@ -43,8 +43,8 @@ class PathCanvas(QWidget):
             return self._held
         xs = [-fw * ROOM, fw * (1 + ROOM)]; ys = [-fh * ROOM, fh * (1 + ROOM)]
         try:
-            for x, y in [self.a, self.b] + list(self.points()):
-                xs.append(x); ys.append(y)
+            for q in [self.a, self.b] + list(self.points()):     # a keyframe may hold more (turn, size)
+                xs.append(q[0]); ys.append(q[1])
         except Exception:
             pass
         pad = .04 * max(fw, fh)
@@ -95,8 +95,21 @@ class PathCanvas(QWidget):
         p.setPen(QPen(QColor(255, 255, 255, 200), 5)); p.drawPath(path)
         p.setPen(QPen(QColor('#e5484d'), 2.5)); p.drawPath(path)
         spot = _along_polyline(line, _glide_ease(self.try_at or 0., self.style))
+        placed = self.place_at(self.try_at) if getattr(self, 'place_at', None) else None
+        if placed is not None:
+            # SPEC-001: the resting hand as it is in the video at that moment of its clip
+            spot = placed[:2]
         c = self.to_widget(spot)
-        if self.hand is not None:
+        if self.hand is not None and placed is not None:
+            image, (gx, gy), size = self.hand
+            _, _, turn, scale, opacity = placed
+            hw = size * k * scale; hh = hw * image.height() / max(1, image.width())
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setOpacity(.92 * opacity)
+            p.save(); p.translate(c); p.rotate(turn); p.translate(-c)
+            p.drawImage(QRectF(c.x() - gx * hw, c.y() - gy * hh, hw, hh), image)
+            p.restore(); p.setOpacity(1.)
+        elif self.hand is not None:
             # exp.219 (the user): the hand itself, at its size in the video, its pen on the path
             image, (gx, gy), size = self.hand
             hw = size * k; hh = hw * image.height() / max(1, image.width())
@@ -553,7 +566,7 @@ class MotionCanvas(PathCanvas):
         """exp.231: a new point at `spot`, in its place along the path (at the end when it is past
         the last point and the hand stays there)."""
         spot = self.key_of(spot)
-        pts = self.points()
+        pts = [(q[0], q[1]) for q in self.points()]
         best, where = None, len(self.keys)
         for j in range(len(pts) - 1):            # the nearest piece of the path between two points
             ax, ay = pts[j]; bx, by = pts[j + 1]
@@ -567,6 +580,24 @@ class MotionCanvas(PathCanvas):
             if math.hypot(spot[0] - last[0], spot[1] - last[1]) < best:
                 where = len(self.keys)              # nearer the end: a new end
         self.keys.insert(min(where, len(self.keys)), spot)
+        if self.on_select is not None:
+            self.choose(min(where, len(self.keys) - 1))
+        self.update()
+
+    on_select = None            # SPEC-001: told which keyframe is chosen (-1: the green spot)
+    selected = -1
+    min_keys = 1                # a Hand motion keeps one point; a resting hand may have none
+
+    def choose(self, i):
+        self.selected = i
+        if self.on_select is not None:
+            self.on_select(i)
+        self.update()
+
+    def _remove(self, i):
+        self.keys.pop(i)
+        if self.on_select is not None:
+            self.choose(min(self.selected, len(self.keys) - 1) if self.selected != i else -1)
         self.update()
 
     def mousePressEvent(self, event):
@@ -577,15 +608,26 @@ class MotionCanvas(PathCanvas):
             spot = self.to_frame(event.position())
             menu = QMenu(self)
             menu.addAction('Add a point here', lambda: self.add_point(spot))
-            if i is not None and len(self.keys) > 1:
-                menu.addAction('Remove this point', lambda: (self.keys.pop(i), self.update()))
+            if i is not None and len(self.keys) > self.min_keys:
+                menu.addAction('Remove this point', lambda: self._remove(i))
             menu.exec(event.globalPosition().toPoint())
             return
         i = self._key_at(event.position())
         if i is not None:
             self.drag = i
+            if self.on_select is not None:
+                self.choose(i)
         elif event.button() == Qt.MouseButton.LeftButton and self._start_at(event.position()):
             self.drag = 'start'           # exp.50 (the user: the green dot did not drag): Free beginning
+            if self.on_select is not None:
+                self.choose(-1)
+
+    def mouseMoveEvent(self, event):
+        if isinstance(self.drag, int) and not isinstance(self.drag, bool) and 0 <= self.drag < len(self.keys):
+            old = self.keys[self.drag]            # SPEC-001: a keyframe keeps its turn and size
+            self.keys[self.drag] = tuple(self.key_of(self.to_frame(event.position()))) + tuple(old[2:])
+            self.update(); return
+        super().mouseMoveEvent(event)
 
     def mouseDoubleClickEvent(self, event):
         self.add_point(self.to_frame(event.position()))
@@ -597,6 +639,13 @@ class MotionCanvas(PathCanvas):
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
             p.setPen(QPen(QColor('white'), 2)); p.setBrush(QColor('#e5484d'))
             p.drawEllipse(self.to_widget(self.keys[-1]), 9, 9)
+            p.end()
+        if self.on_select is not None:               # SPEC-001: the chosen keyframe: a ring
+            q = self.a if self.selected < 0 or self.selected >= len(self.keys) else self.keys[self.selected]
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(QPen(QColor('#ffd166'), 3)); p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(self.to_widget(q), 14, 14)
             p.end()
 
 
@@ -706,22 +755,30 @@ class HandMotionDialog(QDialog):
 
     def showEvent(self, event):
         """The owner: the window was cut off at the bottom of the screen. It always fits inside the
-        screen it opens on (the picture shrinks first) and opens in its middle."""
+        screen it opens on (the picture shrinks first) and opens in its middle. Done again just
+        after it is on the screen, when its title bar's height is known."""
         super().showEvent(event)
+        self._fit_screen()
+        QTimer.singleShot(0, self._fit_screen)
+
+    def _fit_screen(self):
         screen = self.screen() or QApplication.primaryScreen()
         if screen is None:
             return
         room = screen.availableGeometry()
-        frame = self.frameGeometry().size() - self.geometry().size()      # title bar and edges
-        free_h = room.height() - frame.height() - 8
-        extra = self.sizeHint().height() - self.canvas.minimumHeight()   # everything but the picture
-        self.canvas.setMinimumHeight(max(200, min(self.canvas.minimumHeight(), free_h - extra)))
-        self.canvas.setMinimumWidth(min(self.canvas.minimumWidth(), max(360, room.width() - 80)))
-        self.layout().activate()
-        self.resize(min(self.width(), room.width() - frame.width() - 8), min(self.height(), free_h))
+        edge_w = max(16, self.frameGeometry().width() - self.width())
+        edge_h = max(40, self.frameGeometry().height() - self.height())     # title bar + edges
+        free_w, free_h = room.width() - edge_w - 4, room.height() - edge_h - 4
+        if self.height() > free_h or self.width() > free_w:
+            over = max(0, self.height() - free_h)
+            self.canvas.setMinimumHeight(max(140, min(self.canvas.minimumHeight(), self.canvas.height() - over)))
+            self.canvas.setMinimumWidth(min(self.canvas.minimumWidth(), max(360, free_w - 40)))
+            self.layout().activate()
+            self.resize(min(self.width(), free_w), min(self.height(), free_h))
         g = self.frameGeometry()
         g.moveCenter(room.center())
-        self.move(max(room.left(), g.left()), max(room.top(), g.top()))
+        self.move(max(room.left(), min(g.left(), room.right() - g.width())),
+                  max(room.top(), min(g.top(), room.bottom() - g.height())))
 
     def _starts(self):
         movable, note = self.dots.get(self.starts.currentData() == 'free', (False, ''))
