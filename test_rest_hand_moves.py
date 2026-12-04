@@ -24,6 +24,7 @@ def red_png():
 
 def hand(**kw):
     item = rest_hands.new(red_png(), 'test', start=10., duration=4.)
+    item.pop('glide')                                                   # an old clip unless given
     item.update(effect_in='None', effect_out='None', x=.2, y=.5, size=.1)
     item.update(kw)
     return item
@@ -92,6 +93,40 @@ class KeyframeTests(unittest.TestCase):
         h = hand(path=[[.5, .5, 0., 3.]], how='Steady', x=.5, size=.04)      # 40 px -> 120 px
         overlays.paint(out, [h], 14., hands=False)
         self.assertGreater(QColor(out.pixel(555, 250)).alpha(), 200)
+
+
+class WayInStayOutTests(unittest.TestCase):
+    """The owner: comes in (its own time), stays, goes out (its own time) or does not go out."""
+    def ways(self, **g):
+        return hand(glide=dict(dict(in_s=1., out_s=1., how_in='Steady', how_out='Steady'), **g), x=.5, y=.5)
+
+    def test_comes_in_from_below_stays_and_goes_out(self):
+        h = self.ways()                                                 # 10..11 in, 11..13 stays, 13..14 out
+        self.assertGreater(rest_hands.pose_at(h, 10., W, H)[1], 250.)   # below the page
+        self.assertEqual(rest_hands.pose_at(h, 12., W, H)[:2], (0., 0.))
+        self.assertGreater(rest_hands.pose_at(h, 13.99, W, H)[1], 250.)
+        self.assertEqual(rest_hands.window(h), (11., 13.))
+
+    def test_does_not_go_out(self):
+        h = self.ways(end='stay')
+        self.assertEqual(rest_hands.pose_at(h, 13.99, W, H)[:2], (0., 0.))
+        self.assertEqual(rest_hands.window(h), (11., 14.))
+
+    def test_free_beginning_and_ending(self):
+        h = self.ways(start='free', end='free')
+        h['glide'].update({'from': [-.2, .5], 'to': [1.2, .5]})
+        self.assertAlmostEqual(rest_hands.pose_at(h, 10., W, H)[0], -700., delta=1)
+        self.assertAlmostEqual(rest_hands.pose_at(h, 14., W, H)[0], 700., delta=1)
+
+    def test_old_clip_effects_become_its_ways(self):
+        old = hand(effect_in='Slide from bottom', in_seconds=.6, effect_out='None')
+        g = rest_hands.glide_of(old)
+        self.assertEqual((g['in_s'], g['end']), (.6, 'stay'))
+        self.assertNotIn('glide', old)                                   # nothing changes until saved
+
+    def test_new_clips_have_their_own_ways(self):
+        n = rest_hands.new(red_png(), 'x')
+        self.assertEqual((n['effect_in'], n['glide']['in_s'], n['glide']['out_s']), ('None', .8, .8))
 
 
 class CarryTests(unittest.TestCase):

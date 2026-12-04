@@ -2060,7 +2060,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         if before is not None:
             # SPEC-001: right after another resting hand clip: it carries on from where that one left the hand
             item.update(rest_hands.follow(before))
-            before['effect_out']='None'                 # no gap: the hand stays on the screen
+            rest_hands.stays_from(before)               # no gap: the hand stays on the screen
             self.sync_titles_timeline(force=True); self.refresh()
             self.status.setText(f'Resting hand added at {item["start"]:.1f} s: it carries on from where the clip '
                                 'before it left the hand (that clip no longer goes out). Double-click its clip to '
@@ -2109,194 +2109,178 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         return dict(image=image,page_w=pw,to_frame=to_frame,to_page=to_page)
 
     def open_rest_hand_window(self,oid):
-        """exp.68: a resting hand's settings. SPEC-001 (the owner: follow the design that is
-        already there): the Hand motion window (the video at that moment, its path, speed, Try,
-        Play, Delete) with the resting hand's own settings beside it: photo, pose, mirrored,
-        layer, how it comes and goes, turn, what it carries."""
+        """exp.68: a resting hand's settings. The owner (follow the design that is already there):
+        the Hand way in and back window (hand_ways_dialog): Comes in (its time, way, Turn, Edit
+        path, Starts), Stays (its time; Edit keyframes: Hand motion's window), Goes out (its time,
+        way, Turn, Edit path, Ends, or does not go out), and beside them the hand: photo,
+        mirrored, pose, layer, what it carries, when it ends."""
         import overlays, rest_hands
-        from glide_path_dialog import HandMotionDialog
-        from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QLabel, QPushButton
+        from frame_render import preset_keyframes
+        from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
+                                       QLabel, QPushButton)
         item=self.find_overlay(oid)
         if item is None or not rest_hands.is_rest_hand(item): return None
         view=self.rest_hand_view(item)
         to_frame,to_page=view['to_frame'],view['to_page']
-        spot=to_frame((item.get('x',.5),item.get('y',.5)))
-        # SPEC-001 (the owner): keyframes remember place, turn and size (old clips: worked out once)
-        known=rest_hands.keyframes(item)
-        if item.get('path'):
-            filled=[k for k in known]
-            for i in range(1,len(filled)):
-                if filled[i] is None:
-                    j=next(j for j in range(i+1,len(filled)) if filled[j] is not None)
-                    f=1./(j-i+1); filled[i]=tuple(filled[i-1][n]+(filled[j][n]-filled[i-1][n])*f for n in (0,1))
-            keys=[tuple(to_frame(q[:2]))+tuple(filled[i+1]) for i,q in enumerate(item['path'])]
-        else:
-            keys=[]
-        pose=dict(rot=float(item.get('rotation',0) or 0),size=float(item.get('size',.34)))   # its spot (green)
-        def hand_picture(data,flip):
-            try:
-                w_px=max(8.,pose['size']*view['page_w'])
-                pic=overlays.picture(dict(item,data=data),w_px)
-                return (pic.mirrored(True,False) if flip else pic,(.5,.5),w_px)
-            except Exception:
-                return None
-        dialog=HandMotionDialog(self,view['image'],spot,keys,
-                                hand_picture(item.get('data'),item.get('flip',True)),
-                                float(item.get('start',0)),float(item.get('duration',3)),item.get('how') or 'Smooth',
-                                rest_hands.SPEEDS,[],begin=spot,back=False,line=item.get('line'),
-                                free_begin=True,ends=item.get('ends'))
-        dialog.setWindowTitle('Resting hand')
-        dialog.help_text.setText('Your other hand starts at its spot (green: drag it) and goes through the points '
-                                 'during its clip, between Comes in and Goes out: drag them anywhere, also outside '
-                                 'the video (the dashed edge). Right-click (or double-click) to add a point, '
-                                 'right-click a point to remove it. It stays at the last point (red). Each point is a '
-                                 'keyframe: click it to give it its own Turn and Size. No points: it rests at its spot '
-                                 '(Back to the start removes them). Try and Play show the whole clip.')
-        dialog.canvas.movable_start=True; dialog.note.setText(''); dialog.canvas.min_keys=0
-        dialog.form.setRowVisible(dialog.starts,False); dialog.form.setRowVisible(dialog.end,False)
-        dialog.ends.setEnabled(True)
-        dialog.ends.setToolTip('Auto: when its last point is off the page, it stays out of the picture, even when the '
-                               'camera moves; on the page, it stays there. Stays out of the camera: it disappears when '
-                               'its move ends. Stays with the page: it stays at its last point.')
-        dialog.ends_note.setText('Auto keeps a hand you sent off the page out of the picture, even when the camera '
-                                 'moves. Change it for this clip only.')
-        # the resting hand's own settings, in a second column (same rows and style as the first)
-        form=QFormLayout(); dialog.form_row.addLayout(form,1)
+        img=view['image']; FW,FH=img.width(),img.height()
+        ox,oy=to_frame((0.,0.)); ux,uy=to_frame((1.,1.)); PW,PH=ux-ox,uy-oy      # the page in the picture
+        g=rest_hands.glide_of(item)
+        clip=dict(path=[list(q) for q in item.get('path') or ()],line=item.get('line'),how=item.get('how'),
+                  rotation=float(item.get('rotation',0) or 0),size=float(item.get('size',.34)),turn=item.get('turn'),
+                  ends=item.get('ends'),x=float(item.get('x',.5)),y=float(item.get('y',.5)),
+                  frm=g.get('from'),to=g.get('to'))
         photo=dict(data=item.get('data'),name=item.get('photo_name') or 'photo')
-        other=QPushButton('Another photo…')
-        other.setToolTip('A photo of your hand (a plain white background is taken out).')
-        name=QLabel(photo['name']); name.setObjectName('muted')
         flip=QCheckBox('Mirrored (a photo of the right hand becomes the left hand)')
         flip.setChecked(bool(item.get('flip',True)))
-        def show_hand():
-            dialog.canvas.hand=hand_picture(photo['data'],flip.isChecked()); dialog.canvas.update()
+        def hand_picture():
+            try:
+                w_px=max(8.,clip['size']*PW)
+                pic=overlays.picture(dict(item,data=photo['data']),w_px)
+                return (pic.mirrored(True,False) if flip.isChecked() else pic,(.5,.5),w_px)
+            except Exception:
+                return None
+        ui=None
+        def live():
+            """The clip as the windows have it now (Try, Play and Edit path show it)."""
+            stay=stays.value() if ui else 0.
+            go,back=ui['go'].value(),(0. if ui['ends'].currentData()=='stay' else ui['back'].value())
+            glide=dict(in_s=go,out_s=ui['back'].value(),how_in=ui['how_in'].currentText(),
+                       how_out=ui['how_out'].currentText(),bend_in=ui['bend_in'].currentText(),
+                       bend_out=ui['bend_out'].currentText(),path_in=ui['paths'].get('in'),
+                       path_out=ui['paths'].get('out'),start=ui['starts'].currentData(),end=ui['ends'].currentData())
+            if clip['frm']: glide['from']=clip['frm']
+            if clip['to']: glide['to']=clip['to']
+            out=dict(item,start=starts_at.value(),duration=max(.2,go+stay+back),x=clip['x'],y=clip['y'],
+                     path=[list(q) for q in clip['path']] or None,line=clip['line'],how=clip['how'],
+                     rotation=clip['rotation'],size=clip['size'],effect_in='None',effect_out='None',glide=glide)
+            if clip['turn'] is not None: out['turn']=clip['turn']
+            if clip['ends']: out['ends']=clip['ends']
+            return {k:v for k,v in out.items() if v is not None}
+        def frame_xy(it,t):
+            """(x, y, turn, size, shown) of the hand in the picture at t."""
+            dx,dy,turn,factor=rest_hands.pose_at(it,t,PW,PH)
+            x,y=to_frame((it['x'],it['y']))
+            shown=1. if it['start']<=t<=it['start']+it['duration'] and not rest_hands.gone(it,t) else 0.
+            return (x+dx,y+dy,clip['rotation']+turn,factor,shown)
+        def edit_path(which,style,bend,keys):
+            """Edit path (the hand ways' own window) for its way in or out."""
+            from glide_path_dialog import GlidePathDialog
+            it=live()
+            spot=to_frame((it['x'],it['y']))
+            if which=='in':
+                a=rest_hands.way_ends(it,'in',PW,PH,(spot[0]-ox,spot[1]-oy)); a=(a[0]+ox,a[1]+oy); b=spot
+            else:
+                fin=frame_xy(it,rest_hands.window(it)[1]); a=fin[:2]
+                b=rest_hands.way_ends(it,'out',PW,PH,(a[0]-ox,a[1]-oy)); b=(b[0]+ox,b[1]+oy)
+            dialog=GlidePathDialog(self,img,a,b,keys,preset_keyframes(a,b,style,(FW/2.,FH/2.),bend),style,
+                                   'Resting hand path: '+('comes in' if which=='in' else 'goes out'))
+            dialog.canvas.hand=hand_picture()
+            dialog.canvas.movable_start=which=='in' and ui['starts'].currentData()=='free'
+            dialog.canvas.movable_end=which=='out' and ui['ends'].currentData()=='free'
+            if dialog.exec()!=QDialog.DialogCode.Accepted: return False
+            if dialog.canvas.movable_start: clip['frm']=to_page(dialog.canvas.a)
+            if dialog.canvas.movable_end: clip['to']=to_page(dialog.canvas.b)
+            return dialog.keyframes()
+        ui=self.hand_ways_dialog('Resting hand',dict(
+            go=max(.1,g['in_s']) if g['in_s'] else .8,back=g['out_s'],how_in=g['how_in'],how_out=g['how_out'],
+            bend_in=g['bend_in'],bend_out=g['bend_out'],paths={k:v for k,v in (('in',g.get('path_in')),('out',g.get('path_out'))) if v},
+            starts=rest_hands.STARTS_WAYS,start=g.get('start'),ends=rest_hands.ENDS_WAYS,end=g.get('end')),edit_path,wide=True)
+        dialog,form=ui['dialog'],ui['form']
+        ui['go'].setMinimum(0.); ui['go'].setValue(float(g['in_s']))      # 0: it is already there
+        form.labelForField(ui['go']).setText('Comes in')
+        form.labelForField(ui['go']).setToolTip('How long the hand takes to come in to its spot (0: it is already there).')
+        form.labelForField(ui['back']).setText('Goes out')
+        form.labelForField(ui['back']).setToolTip('How long the hand takes to go out (Ends, below).')
+        starts_at=QDoubleSpinBox(); starts_at.setRange(0,3600); starts_at.setDecimals(1); starts_at.setSingleStep(.1)
+        starts_at.setSuffix(' s'); starts_at.setValue(float(item.get('start',0)))
+        form.insertRow(0,help_label('Starts at','When the hand starts to come in.'),starts_at)
+        stays=QDoubleSpinBox(); stays.setRange(0,600); stays.setDecimals(1); stays.setSingleStep(.1); stays.setSuffix(' s')
+        stays.setValue(max(0.,float(item.get('duration',3))-g['in_s']-(0. if g.get('end')=='stay' else g['out_s'])))
+        row=form.getWidgetPosition(ui['start_note'])[0]
+        form.insertRow(row+1,help_label('Stays','How long it stays (and moves through its keyframes) between coming in '
+                                        'and going out.'),stays)
+        keys_button=QPushButton('Edit keyframes'); keys_button.setObjectName('subtle')
+        keys_button.setToolTip('Hand motion\'s window: points (keyframes) it goes through while it stays, each with '
+                               'its own Turn and Size.')
+        form.insertRow(row+2,help_label('Keyframes','Where it goes while it stays: points with their own turn and size.'),
+                       keys_button)
+        def explain(*_):
+            ui['start_note'].setText('It comes in from below the page, under its spot.' if ui['starts'].currentData() is None
+                                     else 'It comes in from where you put the green dot (Edit path of Comes in).')
+            ui['end_note'].setText({None:'It goes out below the page.',
+                                    'free':'It goes to where you put the red dot (Edit path of Goes out).',
+                                    'stay':'It does not go out: it stays at its spot to the end of its clip (a clip right '
+                                           'after it carries on from there).'}.get(ui['ends'].currentData(),''))
+            out=ui['ends'].currentData()!='stay'
+            for w_ in (ui['back'],ui['how_out'],ui['bend_out'],ui['out_path']): w_.setEnabled(out)
+            for w_ in (ui['how_in'],ui['bend_in']): w_.setEnabled(ui['go'].value()>0)
+        ui['starts'].currentIndexChanged.connect(explain); ui['ends'].currentIndexChanged.connect(explain)
+        ui['go'].valueChanged.connect(explain); explain()
+        # the hand itself, beside the ways
+        side=QFormLayout(); ui['columns'].addLayout(side,1)
+        other=QPushButton('Another photo…'); other.setToolTip('A photo of your hand (a plain white background is taken out).')
+        name=QLabel(photo['name']); name.setObjectName('muted')
         def another():
             path,_=QFileDialog.getOpenFileName(dialog,'Resting hand: a photo of the hand','',
                                                'Pictures (*.png *.jpg *.jpeg *.webp *.bmp)')
             if not path: return
             try:
-                photo['data'],photo['name']=rest_hands.load_photo(path); name.setText(photo['name']); show_hand()
+                photo['data'],photo['name']=rest_hands.load_photo(path); name.setText(photo['name'])
             except Exception as exc:
                 QMessageBox.warning(dialog,'Resting hand',f'This photo could not be used: {exc}')
         other.clicked.connect(lambda checked=False: another())
-        flip.toggled.connect(lambda *_: show_hand())
-        form.addRow('Photo',other); form.addRow('',name); form.addRow('',flip)
+        side.addRow('Photo',other); side.addRow('',name); side.addRow('',flip)
         pose_box=QComboBox(); pose_box.addItems(rest_hands.POSES); pose_box.setCurrentText(item.get('pose',rest_hands.POSES[0]))
-        form.addRow('Pose',pose_box)
+        side.addRow('Pose',pose_box)
         layer=QComboBox()
         for label,data in rest_hands.LAYERS: layer.addItem(label,data)
         layer.setCurrentIndex(max(0,layer.findData(item.get('layer','under'))))
         layer.setToolTip('On top: it covers the pictures (palm down on the page). Under the pictures: every element '
                          'and sticker covers it. Under one element: that element (and the ones drawn after it) '
                          'covers it, for example a page of a book. The writing hand is always on top of it.')
-        form.addRow('Layer',layer)
+        side.addRow('Layer',layer)
         element=QComboBox()
         for k,s in enumerate(self.scenes): element.addItem(f'{k+1} · {self.scene_label(k)}',k)
         k0=rest_hands.under_element(dict(item,layer='element'),[dict(uid=s.get('uid')) for s in self.scenes])
         element.setCurrentIndex(max(0,k0 if k0 is not None else 0))
-        element.setToolTip('The element the hand goes under.')
-        form.addRow('Under',element)
-        layer.currentIndexChanged.connect(lambda *_: form.setRowVisible(element,layer.currentData()=='element'))
-        form.setRowVisible(element,layer.currentData()=='element')
-        comes=QComboBox(); comes.addItems(overlays.EFFECTS); comes.setCurrentText(item.get('effect_in','Slide from bottom'))
-        goes=QComboBox(); goes.addItems(overlays.EFFECTS); goes.setCurrentText(item.get('effect_out','Slide from bottom'))
-        form.addRow('Comes in',comes); form.addRow('Goes out',goes)
-        chosen=QLabel(''); chosen.setObjectName('muted'); chosen.setWordWrap(True)
-        form.addRow('Keyframe',chosen)
-        turn=QDoubleSpinBox(); turn.setRange(-1080,1080); turn.setDecimals(0); turn.setSingleStep(15); turn.setSuffix('°')
-        turn.setToolTip('How much the hand is turned at the chosen keyframe: + clockwise, - counter-clockwise. '
-                        'Between keyframes it turns smoothly.')
-        form.addRow('Turn',turn)
-        size=QDoubleSpinBox(); size.setRange(3,150); size.setDecimals(0); size.setSuffix('%')
-        size.setToolTip('How big the hand is at the chosen keyframe (share of the video width). Between keyframes '
-                        'it changes smoothly. The green spot\'s size is the clip\'s size.')
-        form.addRow('Size',size)
-        canvas=dialog.canvas
-        def key_values(i):
-            if i<0 or i>=len(canvas.keys): return pose['rot'],pose['size']
-            q=canvas.keys[i]
-            if len(q)<4:                      # a new point: what the hand has there now
-                prev=key_values(i-1)
-                q=tuple(q[:2])+(prev[0],prev[1]/max(1e-6,pose['size'])); canvas.keys[i]=q
-            return float(q[2]),float(q[3])*pose['size']
-        def show_key(i):
-            rot,sz=key_values(i)
-            for box,v in ((turn,rot),(size,sz*100)):
-                box.blockSignals(True); box.setValue(v); box.blockSignals(False)
-            chosen.setText('The green spot (where it starts)' if i<0 or i>=len(canvas.keys) else
-                           f'Point {i+1} of {len(canvas.keys)}'+(' (the last, red)' if i==len(canvas.keys)-1 else ''))
-            live_item=live()
-            if live_item is not None:        # Try shows the hand at that keyframe
-                t=rest_hands.key_time(live_item,i+1 if 0<=i<len(canvas.keys) else 0)
-                dialog.slider.setValue(round(1000*(t-dialog.start.value())/max(.1,dialog.length.value())))
-            canvas.update()
-        def key_changed(*_):
-            i=canvas.selected
-            if i<0 or i>=len(canvas.keys):
-                old=pose['size']; pose['rot']=turn.value(); pose['size']=size.value()/100.
-                if abs(old-pose['size'])>1e-9:   # the keyframes keep their own size on the screen
-                    canvas.keys=[tuple(q[:2])+((q[2],q[3]*old/pose['size']) if len(q)>=4 else ()) for q in canvas.keys]
-                show_hand()
-            else:
-                q=canvas.keys[i]; canvas.keys[i]=tuple(q[:2])+(turn.value(),size.value()/100./max(1e-6,pose['size']))
-            canvas.update()
-        turn.valueChanged.connect(key_changed); size.valueChanged.connect(key_changed)
-        canvas.on_select=show_key
+        side.addRow('Under',element)
+        layer.currentIndexChanged.connect(lambda *_: side.setRowVisible(element,layer.currentData()=='element'))
+        side.setRowVisible(element,layer.currentData()=='element')
         carry=QComboBox(); carry.addItem('Nothing',None)
         for o in self.overlays:
             if o is item or rest_hands.is_rest_hand(o) or o.get('kind')=='eraser': continue
             carry.addItem(f'{o.get("name") or o.get("kind","Picture")} ({o.get("start",0):.1f} s)',o.get('id'))
         carry.setCurrentIndex(max(0,carry.findData(item.get('carry'))))
-        carry.setToolTip('A sticker, picture or text that moves and turns with the hand during its move, and stays '
+        carry.setToolTip('A sticker, picture or text that moves and turns with the hand while it stays, and stays '
                          'where the hand leaves it.')
-        form.addRow('Carries',carry)
-        def live():
-            """The clip as the window has it now (for Try and Play)."""
-            try:
-                x,y=to_page(canvas.a)
-                for i in range(len(canvas.keys)): key_values(i)
-                out=dict(item,start=dialog.start.value(),duration=dialog.length.value(),x=x,y=y,
-                         path=[to_page(q[:2])+[float(q[2]),float(q[3])] for q in canvas.keys],
-                         line=dialog.shape.currentData(),how=dialog.how.currentText(),rotation=pose['rot'],
-                         size=pose['size'],effect_in=comes.currentText(),effect_out=goes.currentText())
-                if canvas.keys: out.pop('turn',None)
-                return out
-            except Exception:
-                return None
-        def place_at(u):
-            """SPEC-001: where and how the hand is at u (0..1 of its clip): its effects, keyframes,
-            turn and size, as in the video."""
-            it=live()
-            if it is None: return None
-            t=it['start']+(u if u is not None else 0.)*it['duration']
-            if u is None: t=rest_hands.key_time(it,canvas.selected+1 if 0<=canvas.selected<len(canvas.keys) else 0)
-            state=overlays.state_at(it,min(t,it['start']+it['duration']-1e-3))
-            opacity,ex,ey,scale,spin=state if state is not None else (0.,0.,0.,1.,0.)
-            if rest_hands.gone(it,t): opacity=0.
-            pw=view['page_w']; ph=pw*view['image'].height()/max(1,view['image'].width())
-            px,py=to_frame((it['x'],it['y']))
-            ox,oy=to_frame((0.,0.)); ux,uy=to_frame((1.,1.)); pw,ph=ux-ox,uy-oy
-            dx,dy,dturn,factor=rest_hands.pose_at(it,t,pw,ph)
-            return (px+dx+ex*pw,py+dy+ey*ph,pose['rot']+dturn+spin,factor*scale,opacity)
-        canvas.place_at=place_at
-        comes.currentTextChanged.connect(lambda *_: canvas.update())
-        goes.currentTextChanged.connect(lambda *_: canvas.update())
-        show_key(-1)
+        side.addRow('Carries',carry)
+        size_box=QDoubleSpinBox(); size_box.setRange(3,150); size_box.setDecimals(0); size_box.setSuffix('%')
+        size_box.setValue(round(clip['size']*100))
+        size_box.setToolTip('How big the hand is (share of the video width). A keyframe can change it while it stays.')
+        size_box.valueChanged.connect(lambda v: clip.__setitem__('size',v/100.))
+        side.addRow('Size',size_box)
+        keys_button.clicked.connect(lambda checked=False: self.edit_rest_keyframes(view,clip,live,hand_picture,frame_xy))
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
+        delete=buttons.addButton('Delete',QDialogButtonBox.ButtonRole.DestructiveRole)
+        deleted={'yes':False}
+        delete.clicked.connect(lambda: (deleted.__setitem__('yes',True),dialog.accept()))
+        buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject)
+        ui['outer'].addWidget(buttons)
+        from glide_path_dialog import fit_to_screen
+        QTimer.singleShot(0,lambda: fit_to_screen(dialog))      # fits the screen, can be resized
         try:
             if dialog.exec()!=QDialog.DialogCode.Accepted: return False
-            if dialog.deleted:
+            if deleted['yes']:
                 self.overlay_action(oid,'delete'); self.fill_rest_hand_panel()
                 return True
-            x,y=to_page(dialog.canvas.a)
-            for i in range(len(canvas.keys)): key_values(i)
+            it=live()
             values=dict(data=photo['data'],photo_name=photo['name'],pose=pose_box.currentText(),flip=flip.isChecked(),
-                        layer=layer.currentData(),effect_in=comes.currentText(),effect_out=goes.currentText(),
-                        start=round(dialog.start.value(),2),duration=round(dialog.length.value(),2),x=x,y=y,
-                        path=[to_page(q[:2])+[round(float(q[2]),1),round(float(q[3]),3)] for q in canvas.keys] or None,
-                        line=dialog.shape.currentData(),how=dialog.how.currentText() if canvas.keys else None,
-                        rotation=round(pose['rot'],1) or None,size=round(pose['size'],3),
-                        turn=None if canvas.keys else item.get('turn'),carry=carry.currentData(),
-                        ends=None if dialog.ends.currentData()=='auto' else dialog.ends.currentData())
+                        layer=layer.currentData(),effect_in='None',effect_out='None',
+                        start=round(it['start'],2),duration=round(it['duration'],2),x=it['x'],y=it['y'],
+                        path=it.get('path'),line=it.get('line'),how=it.get('how') if it.get('path') else None,
+                        rotation=round(clip['rotation'],1) or None,size=round(clip['size'],3),
+                        turn=it.get('turn'),carry=carry.currentData(),ends=it.get('ends'),
+                        glide={k:v for k,v in it['glide'].items() if v is not None})
             if values['layer']=='element' and element.count():
                 k=element.currentData(); values.update(under=self.scenes[k].get('uid'),under_k=k)
             else:
@@ -2308,9 +2292,93 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         for k,v in values.items():
             if v is None: item.pop(k,None)        # not set: the default (and old projects stay as they were)
             else: item[k]=v
+        for k in ('in_seconds','out_seconds'): item.pop(k,None)
         self.project_changes.mark_changed(); self.__dict__.pop('_memo',None)
         self.sync_titles_timeline(force=True); self.refresh()
         self.status.setText('Resting hand changed. Ctrl+Z undoes it.')
+        return True
+
+    def edit_rest_keyframes(self,view,clip,live,hand_picture,frame_xy):
+        """The owner: keyframes the same way as Hand motion: its window (the video at that moment,
+        the points, How it moves, Try, Play), each point with its own Turn and Size. Changes
+        `clip` (path, line, how, rotation, size, spot, ends) when OK is pressed."""
+        import rest_hands
+        from glide_path_dialog import HandMotionDialog
+        from PySide6.QtWidgets import QDialog, QDoubleSpinBox, QLabel
+        to_frame,to_page=view['to_frame'],view['to_page']
+        it=live()
+        a,b=rest_hands.window(it)
+        known=rest_hands.keyframes(dict(it,path=clip['path'] or None)) if clip['path'] else []
+        for i in range(1,len(known)):                 # old points: their turn and size worked out once
+            if known[i] is None:
+                j=next(j for j in range(i+1,len(known)) if known[j] is not None)
+                known[i]=tuple(known[i-1][n]+(known[j][n]-known[i-1][n])/(j-i+1) for n in (0,1))
+        keys=[tuple(to_frame(q[:2]))+tuple(known[i+1]) for i,q in enumerate(clip['path'])]
+        spot=to_frame((clip['x'],clip['y']))
+        dialog=HandMotionDialog(self,view['image'],spot,keys,hand_picture(),a,max(.4,b-a),clip['how'] or 'Smooth',
+                                rest_hands.SPEEDS,[],begin=spot,back=False,line=clip['line'],free_begin=True,
+                                ends=clip['ends'])
+        dialog.setWindowTitle('Resting hand: keyframes while it stays')
+        dialog.help_text.setText('While it stays, the hand goes from its spot (green: drag it) through the points '
+                                 '(keyframes): drag them anywhere, also outside the video. Right-click (or double-click) '
+                                 'to add one, right-click one to remove it. Click a point to give it its own Turn and '
+                                 'Size. No points: it stays put. Try and Play show the whole clip.')
+        canvas=dialog.canvas
+        canvas.movable_start=True; canvas.min_keys=0; dialog.note.setText('')
+        for w_ in (dialog.starts,dialog.end,dialog.start,dialog.length): dialog.form.setRowVisible(w_,False)
+        dialog.ends.setEnabled(True)
+        dialog.ends.setToolTip('Auto: when its last point is off the page, it stays out of the picture, even when the '
+                               'camera moves; on the page, it stays there. Stays out of the camera: it disappears when '
+                               'its move ends. Stays with the page: it stays at its last point.')
+        pose=dict(rot=clip['rotation'],size=clip['size'])
+        chosen=QLabel(''); chosen.setObjectName('muted')
+        turn=QDoubleSpinBox(); turn.setRange(-1080,1080); turn.setDecimals(0); turn.setSingleStep(15); turn.setSuffix('°')
+        turn.setToolTip('How much the hand is turned at the chosen keyframe: + clockwise, - counter-clockwise.')
+        size=QDoubleSpinBox(); size.setRange(3,150); size.setDecimals(0); size.setSuffix('%')
+        size.setToolTip('How big the hand is at the chosen keyframe (share of the video width).')
+        dialog.form.addRow('Keyframe',chosen); dialog.form.addRow('Turn',turn); dialog.form.addRow('Size',size)
+        def key_values(i):
+            if i<0 or i>=len(canvas.keys): return pose['rot'],pose['size']
+            q=canvas.keys[i]
+            if len(q)<4:
+                prev=key_values(i-1); q=tuple(q[:2])+(prev[0],prev[1]/max(1e-6,pose['size'])); canvas.keys[i]=q
+            return float(q[2]),float(q[3])*pose['size']
+        def current():
+            for i in range(len(canvas.keys)): key_values(i)
+            x,y=to_page(canvas.a)
+            return dict(live(),x=x,y=y,path=[to_page(q[:2])+[float(q[2]),float(q[3])] for q in canvas.keys] or None,
+                        line=dialog.shape.currentData(),how=dialog.how.currentText(),rotation=pose['rot'],size=pose['size'])
+        def show_key(i):
+            rot,sz=key_values(i)
+            for box,v in ((turn,rot),(size,sz*100)):
+                box.blockSignals(True); box.setValue(v); box.blockSignals(False)
+            chosen.setText('The green spot' if i<0 or i>=len(canvas.keys) else f'Point {i+1} of {len(canvas.keys)}')
+            c=current(); a_,b_=rest_hands.window(c)
+            t=rest_hands.key_time(c,i+1 if 0<=i<len(canvas.keys) else 0)
+            dialog.slider.setValue(round(1000*(t-a_)/max(.05,b_-a_)))
+            canvas.update()
+        def key_changed(*_):
+            i=canvas.selected
+            if i<0 or i>=len(canvas.keys):
+                pose['rot']=turn.value()
+            else:
+                q=canvas.keys[i]; canvas.keys[i]=tuple(q[:2])+(turn.value(),size.value()/100./max(1e-6,pose['size']))
+            canvas.update()
+        turn.valueChanged.connect(key_changed); size.valueChanged.connect(key_changed)
+        size.setToolTip(size.toolTip()+' The green spot\'s size is the Size of the clip.')
+        def place_at(u):
+            c=current(); a_,b_=rest_hands.window(c)
+            t=a_+(u if u is not None else 0.)*(b_-a_)
+            x,y,rot,factor,shown=frame_xy(c,t)
+            return (x,y,pose['rot']+(rot-clip['rotation']),factor,1.)
+        canvas.place_at=place_at; canvas.on_select=show_key
+        show_key(-1)
+        if dialog.exec()!=QDialog.DialogCode.Accepted: return False
+        c=current()
+        clip.update(x=c['x'],y=c['y'],path=[[round(v,4) for v in q[:2]]+[round(q[2],1),round(q[3],3)] for q in c['path'] or ()],
+                    line=dialog.shape.currentData(),how=dialog.how.currentText(),rotation=pose['rot'],
+                    ends=None if dialog.ends.currentData()=='auto' else dialog.ends.currentData())
+        if clip['path']: clip['turn']=None
         return True
 
     def rest_hand_items(self):
@@ -7915,7 +7983,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             return []
         return marks
 
-    def hand_ways_dialog(self,title,values,edit_path):
+    def hand_ways_dialog(self,title,values,edit_path,wide=False):
         """exp.32 (the user: one design for the same thing): the Hand window's ways, shared by an
         element's hand and a sticker's: To the drawing / Back, How, Turn, Path. values: go, back,
         how_in, how_out, bend_in, bend_out, paths ({'in': keys, 'out': keys}); edit_path(which,
@@ -7925,7 +7993,13 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         from frame_render import GLIDE_STYLES, GLIDE_BENDS
         dialog=QDialog(self); dialog.setWindowTitle(title)
         dialog.setMinimumWidth(760)              # the same size, whichever hand it is
-        form=QFormLayout(dialog)
+        if wide:                                 # SPEC-001: the resting hand adds a second column
+            from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout
+            outer=QVBoxLayout(dialog); columns=QHBoxLayout(); outer.addLayout(columns,1)
+            form=QFormLayout(); columns.addLayout(form,1)
+        else:
+            outer=columns=None
+            form=QFormLayout(dialog)
         def number(value):
             box=QDoubleSpinBox(); box.setRange(.1,10.); box.setSingleStep(.1); box.setDecimals(1); box.setSuffix(' s')
             box.setValue(float(value)); return box
@@ -8012,7 +8086,8 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         ends.currentIndexChanged.connect(lambda *_: setattr(self,'_free_ending_chosen',ends.currentData()=='free'))
         self._free_end_pending=None; self._start_pending=None
         return dict(dialog=dialog,form=form,go=go,back=back,how_in=how_in,how_out=how_out,
-                    bend_in=bend_in,bend_out=bend_out,paths=paths,out_path=out_path,starts=starts,ends=ends)
+                    bend_in=bend_in,bend_out=bend_out,paths=paths,out_path=out_path,starts=starts,ends=ends,
+                    start_note=start_note,end_note=end_note,outer=outer,columns=columns)
 
     def edit_hand_glide(self,k):
         """exp.163 (the user): click an element's bar on the Hand row: how long the hand takes to

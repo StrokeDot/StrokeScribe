@@ -96,8 +96,8 @@ def new(data, name, start=0., duration=4., pose=POSES[0], layer='over'):
                 format='png', pose=pose, layer=layer, flip=True,
                 x=.2 if not below else .22, y=.78 if not below else .9, size=.34 if not below else .3,
                 start=float(start), duration=float(duration),
-                effect_in='Slide from bottom', in_seconds=.6, effect_out='Slide from bottom', out_seconds=.6,
-                track=0)
+                effect_in='None', effect_out='None', track=0,
+                glide=dict(in_s=.8, out_s=.8, how_in='Smooth', how_out='Smooth'))   # its own way in and out
 
 
 def layer_key(item):
@@ -132,9 +132,66 @@ def goes_under(item, k, order, elements, tracks):
 
 # ------------------------------------------------------------ SPEC-001: moving and turning
 
+# The owner (like the hand's way in and back): it comes in (its own time, way and path), stays
+# (its keyframes move it), and goes out (its own time, way and path) or does not go out.
+# 'glide': in_s, how_in, bend_in, path_in, start (None: from below / 'free': from 'from'),
+# out_s, how_out, bend_out, path_out, end (None: leaves below / 'free': to 'to' / 'stay').
+ENDS_WAYS = (('Leaves below the page', None), ('Free ending: where you put it (Edit path: drag the red dot)', 'free'),
+             ('Does not go out (stays at its spot to the end of its clip)', 'stay'))
+STARTS_WAYS = (('From below the page', None), ('Free beginning: where you put it (Edit path: drag the green dot)', 'free'))
+
+
+def glide_of(item):
+    """Its way in and out (old clips: from their Comes in / Goes out effects)."""
+    g = dict(item.get('glide') or {})
+    if not item.get('glide'):
+        g['in_s'] = float(item.get('in_seconds', .6)) if item.get('effect_in', 'None') != 'None' else 0.
+        g['out_s'] = float(item.get('out_seconds', .6)) if item.get('effect_out', 'None') != 'None' else .8
+        if item.get('effect_out', 'None') == 'None':
+            g['end'] = 'stay'
+    for k, v in (('in_s', .8), ('out_s', .8), ('how_in', 'Smooth'), ('how_out', 'Smooth'),
+                 ('bend_in', 'Auto'), ('bend_out', 'Auto')):
+        g.setdefault(k, v)
+    return g
+
+
+def _times(item):
+    """(start, length, way in seconds, way out seconds) of a clip with its own ways."""
+    g = item['glide']
+    start, length = float(item.get('start', 0)), max(.05, float(item.get('duration', 3)))
+    tin = max(0., min(float(g.get('in_s', 0) or 0), length))
+    tout = 0. if g.get('end') == 'stay' else max(0., min(float(g.get('out_s', 0) or 0), length - tin))
+    return start, length, tin, tout
+
+
+def outside_spot(item, x, W, H):
+    """Below the page under x (pixels): where it comes from / leaves to by default."""
+    import overlays
+    try:
+        tall = float(item.get('size', .34)) * W * overlays.natural_aspect(item)
+    except Exception:
+        tall = .5 * H
+    return x, H + .6 * tall + 4
+
+
+def way_ends(item, which, W, H, at):
+    """The other end (pixels) of its way in (which='in', at = its spot) or out (at = where it is
+    when it leaves)."""
+    g = item['glide']
+    if which == 'in' and g.get('start') == 'free' and g.get('from'):
+        return float(g['from'][0]) * W, float(g['from'][1]) * H
+    if which == 'out' and g.get('end') == 'free' and g.get('to'):
+        return float(g['to'][0]) * W, float(g['to'][1]) * H
+    return outside_spot(item, at[0], W, H)
+
+
 def window(item):
-    """(from, to) seconds of its move and turn: between its Comes in and Goes out effects
-    (the same times overlays.state_at uses)."""
+    """(from, to) seconds of its move and turn: between its way in and its way out (old clips:
+    between their Comes in and Goes out effects, the times overlays.state_at uses)."""
+    if item.get('glide'):
+        start, length, tin, tout = _times(item)
+        a, b = start + tin, start + length - tout
+        return a, max(a + .05, b)
     start, length = float(item.get('start', 0)), max(.05, float(item.get('duration', 3)))
     tin = min(float(item.get('in_seconds', .5)), length / 2) if item.get('effect_in', 'None') != 'None' else 0.
     tout = min(float(item.get('out_seconds', .4)), length / 2) if item.get('effect_out', 'None') != 'None' else 0.
@@ -144,7 +201,7 @@ def window(item):
 
 def moves(item):
     """Does it move, turn or change size during its clip?"""
-    return bool(item.get('path')) or bool(float(item.get('turn', 0) or 0))
+    return bool(item.get('glide')) or bool(item.get('path')) or bool(float(item.get('turn', 0) or 0))
 
 
 def _line(item, W, H):
@@ -186,8 +243,33 @@ def keyframes(item):
 
 def pose_at(item, t, W, H):
     """(dx, dy pixels from its spot, turn in degrees from its spot's (+ clockwise), size factor) at
-    t. Before its move: its spot; after it: its last keyframe (kept to the end of the clip)."""
+    t: on its way in, while it stays (its keyframes), on its way out."""
     if not moves(item) or t is None:
+        return 0., 0., 0., 1.
+    if item.get('glide'):
+        from frame_render import glide_point
+        g = item['glide']
+        start, length, tin, tout = _times(item)
+        t = float(t)
+        spot = (float(item.get('x', .5)) * W, float(item.get('y', .5)) * H)
+        if tin > 0 and t < start + tin:
+            a = way_ends(item, 'in', W, H, spot)
+            p = glide_point(a, spot, max(0., (t - start) / tin), g.get('how_in') or 'Smooth', (W / 2., H / 2.),
+                            g.get('bend_in') or 'Auto', g.get('path_in'))
+            return p[0] - spot[0], p[1] - spot[1], 0., 1.
+        if tout > 0 and t > start + length - tout:
+            dx, dy, turn, size = _stay_pose(item, start + length - tout, W, H)
+            at = (spot[0] + dx, spot[1] + dy)
+            b = way_ends(item, 'out', W, H, at)
+            p = glide_point(at, b, min(1., (t - (start + length - tout)) / tout), g.get('how_out') or 'Smooth',
+                            (W / 2., H / 2.), g.get('bend_out') or 'Auto', g.get('path_out'))
+            return p[0] - spot[0], p[1] - spot[1], turn, size
+    return _stay_pose(item, t, W, H)
+
+
+def _stay_pose(item, t, W, H):
+    """pose_at while it stays: along its keyframes (or still)."""
+    if not (item.get('path') or float(item.get('turn', 0) or 0)):
         return 0., 0., 0., 1.
     from frame_render import _glide_ease, _along_polyline
     a, b = window(item)
@@ -318,7 +400,13 @@ def follow(before):
     out = {k: before[k] for k in ('data', 'photo_name', 'pose', 'flip', 'size', 'layer', 'under', 'under_k')
            if k in before}
     out.update(x=round(x, 4), y=round(y, 4), start=round(float(before.get('start', 0)) + float(before.get('duration', 3)), 2),
-               effect_in='None')
+               effect_in='None', effect_out='None', glide=dict(glide_of(before), in_s=0., end=None, start=None))
     if rotation:
         out['rotation'] = round(rotation, 1)
     return out
+
+
+def stays_from(before):
+    """The clip before a clip that carries on from it does not go out (no gap)."""
+    before['glide'] = dict(glide_of(before), end='stay')     # old clips: their effects become its ways
+    before['effect_in'] = before['effect_out'] = 'None'

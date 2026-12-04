@@ -18,6 +18,31 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHBoxLayout, QLabel, Q
 ROOM = .3          # room around the picture (share of its size) for keyframes outside it
 
 
+def fit_to_screen(dialog, canvas=None):
+    """The owner: a window was cut off at the bottom of the screen and could not be made smaller.
+    It fits inside the screen it opens on (its picture shrinks first), can be resized, and opens
+    in the middle. Done again just after it is on the screen, when its title bar is known."""
+    def fit():
+        screen = dialog.screen() or QApplication.primaryScreen()
+        if screen is None:
+            return
+        room = screen.availableGeometry()
+        edge_w = max(16, dialog.frameGeometry().width() - dialog.width())
+        edge_h = max(40, dialog.frameGeometry().height() - dialog.height())     # title bar + edges
+        free_w, free_h = room.width() - edge_w - 4, room.height() - edge_h - 4
+        if canvas is not None:              # the picture may get small; the window can be made bigger
+            canvas.setMinimumSize(320, 140)
+        dialog.layout().activate()
+        dialog.setMaximumSize(room.width(), room.height())
+        dialog.resize(min(dialog.width(), free_w), min(dialog.height(), free_h))
+        g = dialog.frameGeometry()
+        g.moveCenter(room.center())
+        dialog.move(max(room.left(), min(g.left(), room.right() - g.width())),
+                    max(room.top(), min(g.top(), room.bottom() - g.height())))
+    fit()
+    QTimer.singleShot(0, fit)
+
+
 class PathCanvas(QWidget):
     def __init__(self, frame, a, b, keys, parent=None):
         super().__init__(parent)
@@ -240,6 +265,10 @@ class GlidePathDialog(QDialog):
 
     def reset(self):
         self.canvas.keys = list(self.preset); self.canvas.update()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        fit_to_screen(self, self.canvas)
 
     def tried(self, value):
         self.canvas.try_at = value / 100.; self.canvas.update()
@@ -754,31 +783,8 @@ class HandMotionDialog(QDialog):
         self.timer = QTimer(self); self.timer.timeout.connect(self._step)
 
     def showEvent(self, event):
-        """The owner: the window was cut off at the bottom of the screen. It always fits inside the
-        screen it opens on (the picture shrinks first) and opens in its middle. Done again just
-        after it is on the screen, when its title bar's height is known."""
         super().showEvent(event)
-        self._fit_screen()
-        QTimer.singleShot(0, self._fit_screen)
-
-    def _fit_screen(self):
-        screen = self.screen() or QApplication.primaryScreen()
-        if screen is None:
-            return
-        room = screen.availableGeometry()
-        edge_w = max(16, self.frameGeometry().width() - self.width())
-        edge_h = max(40, self.frameGeometry().height() - self.height())     # title bar + edges
-        free_w, free_h = room.width() - edge_w - 4, room.height() - edge_h - 4
-        if self.height() > free_h or self.width() > free_w:
-            over = max(0, self.height() - free_h)
-            self.canvas.setMinimumHeight(max(140, min(self.canvas.minimumHeight(), self.canvas.height() - over)))
-            self.canvas.setMinimumWidth(min(self.canvas.minimumWidth(), max(360, free_w - 40)))
-            self.layout().activate()
-            self.resize(min(self.width(), free_w), min(self.height(), free_h))
-        g = self.frameGeometry()
-        g.moveCenter(room.center())
-        self.move(max(room.left(), min(g.left(), room.right() - g.width())),
-                  max(room.top(), min(g.top(), room.bottom() - g.height())))
+        fit_to_screen(self, self.canvas)
 
     def _starts(self):
         movable, note = self.dots.get(self.starts.currentData() == 'free', (False, ''))
