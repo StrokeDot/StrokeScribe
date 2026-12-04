@@ -2223,6 +2223,38 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         self.rest_hand_size.setValue(round(float(last.get('size',.34))*100) if last is not None else
                                      round(getattr(self,'_rest_size',.34)*100))
         self.rest_hand_size.blockSignals(False)
+        if hasattr(self,'rest_hand_on'):              # the header switch: on unless every clip is off
+            self.rest_hand_on.blockSignals(True)
+            self.rest_hand_on.setChecked(not hands or any(not o.get('off') for o in hands))
+            self.rest_hand_on.blockSignals(False)
+            self.section_rest_hand.sync()
+        label=getattr(self,'hand_pictures',{}).get('rest')     # its picture, like the other hands
+        data=last.get('data') if last is not None else (photo[0] if photo else None)
+        if label is not None and getattr(label,'_stamp','x')!=(data[:64] if data else None):
+            label._stamp=data[:64] if data else None
+            image=QImage()
+            if data:
+                import base64
+                image.loadFromData(base64.b64decode(data))
+                if last is None or last.get('flip',True): image=image.mirrored(True,False)
+            if image.isNull():
+                label.clear(); label.setText('none')
+            else:
+                label.setPixmap(QPixmap.fromImage(image).scaled(label.width()-8,label.height()-8,
+                    Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
+
+    def rest_hand_switched(self,on):
+        """SPEC-001: the Resting hand section's switch: every resting hand clip on or off (the
+        same as E on each clip)."""
+        hands=self.rest_hand_items()
+        if not hands or all(bool(o.get('off'))==(not on) for o in hands): return
+        self.record_structure('resting hand on' if on else 'resting hand off')
+        for o in hands:
+            if on: o.pop('off',None)
+            else: o['off']=True
+        self.project_changes.mark_changed(); self.__dict__.pop('_memo',None)
+        self.sync_titles_timeline(force=True); self.refresh()
+        self.status.setText('Resting hand '+('on.' if on else 'off: its clips are switched off.')+' Ctrl+Z undoes it.')
 
     def choose_rest_hand_photo(self):
         """SPEC-001: a new picture for the resting hand: every resting hand clip uses it."""

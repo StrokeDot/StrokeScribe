@@ -4076,14 +4076,15 @@ def build_workspace(w, Canvas, BRAND_ICON):
     w.section_rest_hand=Section('Resting hand',tip='Your other hand: it rests on the page, holds the book, moves '
                                 'things or goes out of the way. Only seen during its clips (the blue Resting hand row).')
     hand_l.addWidget(w.section_rest_hand)
+    picture('rest',w.section_rest_hand.body)          # like the other hands: its picture on top
     rh=form_layout(); w.section_rest_hand.body.addLayout(rh)
-    w.rest_hand_name=caption('No picture yet: Add resting hand clip asks for one.')
-    rh.addRow('Picture',w.rest_hand_name)
     w.rest_hand_choose=QPushButton('Choose picture…')
     w.rest_hand_choose.setToolTip('A photo of your hand (a plain white background is taken out). Every resting hand '
                                   'clip uses it.')
     w.rest_hand_choose.clicked.connect(lambda checked=False: w.choose_rest_hand_photo())
-    rh.addRow('',w.rest_hand_choose)
+    rh.addRow('Picture',w.rest_hand_choose)
+    w.rest_hand_name=caption('No picture yet: Add resting hand clip asks for one.')
+    rh.addRow('',w.rest_hand_name)
     w.rest_hand_size=w.number(5,90,34,1); w.rest_hand_size.setDecimals(0); w.rest_hand_size.setSuffix('%')
     w.rest_hand_size.setToolTip('Width of the resting hand, as a share of the video width. Changes every resting '
                                 'hand clip.')
@@ -4095,6 +4096,11 @@ def build_workspace(w, Canvas, BRAND_ICON):
                                'where that one left the hand. Double-click the clip to move, turn or carry.')
     w.rest_hand_add.clicked.connect(lambda checked=False: w.add_rest_hand_clip())
     rh.addRow('',w.rest_hand_add)
+    w.rest_hand_on=QCheckBox('Show the resting hand'); w.rest_hand_on.setChecked(True)
+    rh.addRow('',w.rest_hand_on); rh.setRowVisible(w.rest_hand_on,False)        # the switch on the header
+    w.section_rest_hand.attach_switch(w.rest_hand_on,'Show the resting hand in its clips (off: every resting hand '
+                                      'clip is switched off).')
+    w.rest_hand_on.toggled.connect(lambda on: w.rest_hand_switched(on))
     hand_l.addStretch(1)
     tabs.addTab(scroll_view(hand),'Hand')
 
