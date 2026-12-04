@@ -1159,9 +1159,21 @@ def rest_rect(width, height, options, seconds=None, place=None, spot=None):
         # exp.231: the Hand motion clips move the waiting hand (and where every hand way starts
         # and ends: the hands come from where it is and go back there)
         home = (rect.x() + float(ax) * hw, rect.y() + float(ay) * hh)
-        moved = hand_motion_at(options, seconds, home, (px, py, pw, ph), (width, height))
+        moved, out_by = _motion_state(options, seconds, home, (px, py, pw, ph), (width, height))
         if moved is not None:
             rect.translate(moved[0] - home[0], moved[1] - home[1])
+        if out_by:
+            # SPEC-001: parked out of the picture, it stays just outside what the camera shows,
+            # whatever the camera does (pushed only when it would be seen: no jump)
+            gap = 4.
+            if out_by == 'Right':
+                rect.translate(max(0., width + gap - rect.x()), 0.)
+            elif out_by == 'Left':
+                rect.translate(min(0., -gap - rect.right()), 0.)
+            elif out_by == 'Bottom':
+                rect.translate(0., max(0., height + gap - rect.y()))
+            else:
+                rect.translate(0., min(0., -gap - rect.bottom()))
     e, side = 0., 'Bottom'
     if options.get('hand_away') and seconds is not None:
         import camera_clips
@@ -1350,28 +1362,35 @@ def _moves_of(options):
                               back=bool(r[9]) if len(r) > 9 else True, until=r[11] if len(r) > 11 else None,
                               line=r[12] if len(r) > 12 else None,                      # exp.46
                               screen=r[13] if len(r) > 13 else None,                    # exp.51
-                              glide=r[14] if len(r) > 14 else None))                    # exp.64
+                              glide=r[14] if len(r) > 14 else None,                     # exp.64
+                              out=r[15] if len(r) > 15 else None))                      # SPEC-001
     return tuple(found)
 
 
 def hand_motion_at(options, seconds, home, place, size):
+    return _motion_state(options, seconds, home, place, size)[0]
+
+
+def _motion_state(options, seconds, home, place, size):
     """exp.224/231 (the user: put the hand wherever I want): where the waiting hand's pen is at
     `seconds` because of the Hand motion clips: during a clip it goes from where it was through
     the clip's points (shares of the page); a clip that goes back ends in its corner, one that
     stays leaves the hand at its last point (the next clip, or the next drawing's hand, starts
-    there). None when the hand is in its corner."""
+    there). None when the hand is in its corner.
+    _motion_state: (that, the side of the screen it is parked out by (SPEC-001) or None)."""
     moves = _moves_of(options)
     if not moves or seconds is None:
-        return None
+        return None, None
     t = float(seconds)
     px, py, pw, ph = place if place is not None else (0., 0., float(size[0]), float(size[1]))
     pos = None                                   # None: in its corner
     until = None                                 # exp.236: a parked hand stays until the next hand came
     glide = None                                 # exp.64: or glides back while the camera moves on
+    out = None                                   # SPEC-001: parked out of the picture by this side
     for m in sorted(moves, key=lambda m: float(m['start'])):
         start, length = float(m['start']), max(.2, float(m['duration']))
         if until is not None and start >= until:
-            pos = until = glide = None           # the next drawing's hand took it back to its corner
+            pos = until = glide = out = None     # the next drawing's hand took it back to its corner
         if t < start:
             break
         if m.get('screen'):
@@ -1389,21 +1408,22 @@ def hand_motion_at(options, seconds, home, place, size):
             # exp.46 (the user: shape and speed for a Hand motion too): a curve through the points,
             # or straight from point to point
             way = line if m.get('line') == 'straight' else spline(line)
-            return _along_polyline(way, _glide_ease((t - start) / length, m.get('how') or 'Smooth'))
+            return _along_polyline(way, _glide_ease((t - start) / length, m.get('how') or 'Smooth')), None
         if not back and pts:                     # it stays at its last point
             pos = pts[-1]
             until = m.get('until')
             glide = m.get('glide')
+            out = m.get('out')
         # back: where it started (still parked there, or in its corner, as before it)
     if pos is not None and until is not None and t >= float(until):
-        return None
+        return None, None
     if pos is not None and glide and float(glide[0]) <= t:
         # exp.64 (the user: a new camera position has its own corner): back to its corner while
         # the camera moves to it
         g0, g1 = float(glide[0]), float(glide[1])
         e = _glide_ease(max(0., min(1., (t - g0) / max(1e-6, g1 - g0))), 'Smooth')
-        return (pos[0] + (home[0] - pos[0]) * e, pos[1] + (home[1] - pos[1]) * e)
-    return pos
+        return (pos[0] + (home[0] - pos[0]) * e, pos[1] + (home[1] - pos[1]) * e), None
+    return pos, (out if pos is not None else None)
 
 
 def paint_rest_hand(frame, options, seconds=None, place=None):

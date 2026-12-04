@@ -8300,7 +8300,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
                                 [to_frame(q) for q in camera_clips.MOVE_PATH],begin=begin,
                                 back=clip.get('back',True) is not False,line=clip.get('line'),
                                 dots={free:(d[2],d[3]) for free,d in dots.items()},
-                                free_begin=clip.get('hand_begin')=='free')
+                                free_begin=clip.get('hand_begin')=='free',ends=clip.get('ends'))
         if dialog.exec()!=QDialog.DialogCode.Accepted: return
         free=dialog.starts.currentData()=='free'
         a0=begin if begin is not None else home
@@ -8319,6 +8319,8 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         else: clip.pop('line',None)
         clip['path']=[to_page(q) for q in dialog.canvas.keys]
         clip['back']=dialog.end.currentIndex()==1          # exp.231
+        if dialog.ends.currentData()=='auto': clip.pop('ends',None)     # SPEC-001
+        else: clip['ends']=dialog.ends.currentData()
         if free: clip['hand_begin']='free'                   # exp.49
         else: clip.pop('hand_begin',None)
         self.apply_start_move(moved)

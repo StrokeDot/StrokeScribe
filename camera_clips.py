@@ -246,6 +246,28 @@ def away_at(clips, seconds):
     return best, side
 
 
+ENDS = (('auto', 'Auto'), ('page', 'Stays with the page'), ('out', 'Stays out of the camera'))
+
+
+def out_side(clip):
+    """SPEC-001 (the owner: the parked hand came back when the camera moved): the side of the
+    screen a Hand motion that stays at its last point left the picture by, or None when it
+    stays with the page. "When it ends" (clip['ends']): auto = out when its last point is off
+    the page; page = always with the page (as before); out = pushed out by the nearest edge."""
+    ends = clip.get('ends') or 'auto'
+    if ends == 'page' or clip.get('back', True) is not False or clip.get('screen'):
+        return None
+    path = clip.get('path') or MOVE_PATH
+    if not path:
+        return None
+    x, y = float(path[-1][0]), float(path[-1][1])
+    beyond = {'Left': -x, 'Right': x - 1., 'Top': -y, 'Bottom': y - 1.}
+    side = max(beyond, key=beyond.get)
+    if ends == 'out':
+        return side
+    return side if beyond[side] > 0 else None
+
+
 def parked_until(clip, hands=()):
     """exp.236 (the user: the hand did not go back to the corner; it left the frame): a Hand
     motion that leaves the hand at its last point keeps it there only until the next drawing's
@@ -253,8 +275,11 @@ def parked_until(clip, hands=()):
     that the corner is its place again (it was its place for the rest of the video). None: no
     later hand."""
     end = float(clip['start']) + float(clip['duration'])
+    out = out_side(clip)
     for entry in sorted(hands or ()):
         start, lead = entry[0], entry[1]
+        if out and len(entry) > 2 and entry[2] == 'camera':
+            continue            # SPEC-001: out of the picture it waits for a drawing's hand, not a camera
         # exp.70 (the user's project: the camera began moving to the camera step while the Hand
         # motion was still going; the hand stayed parked for the rest of the video): a camera
         # move still going when the motion ends counts too
@@ -270,6 +295,8 @@ def parked_glide(clip, hands=()):
     element with no hand of its own), the hand glides back to its corner during that move:
     (from, to) seconds; None when a drawing's hand takes it back (its own way in hides it)."""
     end = float(clip['start']) + float(clip['duration'])
+    if out_side(clip):
+        return None             # SPEC-001: out of the picture it does not glide back into it
     for entry in sorted(hands or ()):
         camera = len(entry) > 2 and entry[2] == 'camera'
         if float(entry[0]) >= end - 1e-3 or (camera and float(entry[0]) + float(entry[1]) > end + 1e-3):
@@ -284,7 +311,7 @@ def hand_moves(clips, hands=()):
     return tuple(dict(start=float(c['start']), duration=float(c['duration']), how=c.get('how') or 'Smooth',
                       path=tuple(tuple(p) for p in c.get('path') or MOVE_PATH), back=c.get('back', True) is not False,
                       until=parked_until(c, hands), line=c.get('line'), screen=c.get('screen'),   # exp.46/51
-                      glide=parked_glide(c, hands))                                              # exp.64
+                      glide=parked_glide(c, hands), out=out_side(c))                             # exp.64, SPEC-001
                  for c in clips or () if c.get('kind') == MOVE and not c.get('off'))
 
 
@@ -295,7 +322,7 @@ def hand_signature(clips, hands=()):
                   c.get('side') or 'Right', c.get('kind', HAND))
                  + ((c.get('how') or 'Smooth', tuple(tuple(p) for p in c.get('path') or MOVE_PATH),
                      c.get('back', True) is not False, bool(c.get('off')), parked_until(c, hands),
-                     c.get('line'), c.get('screen'), parked_glide(c, hands))              # exp.46/51/64
+                     c.get('line'), c.get('screen'), parked_glide(c, hands), out_side(c))  # exp.46/51/64, SPEC-001
                     if c.get('kind') == MOVE else ()) for c in hand_clips(clips))
 
 

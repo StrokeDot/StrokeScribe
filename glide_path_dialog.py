@@ -599,7 +599,7 @@ class HandMotionDialog(QDialog):
     """exp.224: double-click a Hand motion clip: when, how long, how it moves, and its path."""
 
     def __init__(self, parent, frame, home, keys, hand, start, length, how, styles, preset, begin=None, back=True,
-                 line=None, dots=None, free_begin=False):
+                 line=None, dots=None, free_begin=False, ends=None):
         from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QFormLayout
         super().__init__(parent)
         self.setWindowTitle('Hand motion')
@@ -645,6 +645,21 @@ class HandMotionDialog(QDialog):
         self.end = QComboBox(); self.end.addItems(['Stays at the last point', 'Goes back to where it started'])
         self.end.setCurrentIndex(0 if not back else 1)
         form.addRow('At the end', self.end)
+        # SPEC-001 (the owner: automatic, but I can always change it by hand)
+        import camera_clips
+        self.ends = QComboBox()
+        for key, label in camera_clips.ENDS:
+            self.ends.addItem(label, key)
+        self.ends.setCurrentIndex(max(0, self.ends.findData(ends or 'auto')))
+        self.ends.setToolTip('Auto: ends off the page -> stays out of what the camera shows; '
+                             'ends on the page -> stays on its spot of the page.')
+        form.addRow('When it ends', self.ends)
+        ends_note = QLabel('Auto keeps a hand you sent off the page out of the picture, even when '
+                           'the camera moves. Change it for this clip only.')
+        ends_note.setWordWrap(True); ends_note.setObjectName('muted')
+        form.addRow('', ends_note)
+        self.ends.setEnabled(not back)
+        self.end.currentIndexChanged.connect(lambda i: self.ends.setEnabled(i == 0))
         layout.addLayout(form)
         self.note = QLabel(''); self.note.setWordWrap(True); self.note.setObjectName('muted')
         layout.addWidget(self.note)
