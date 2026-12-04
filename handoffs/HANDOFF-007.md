@@ -50,8 +50,19 @@ Date: 2026-12-04 · Written by: HENRY II · Previous: HANDOFF-006
    The window fits after it is on screen (`_fit_screen`, title bar known). Restart now: the
    Opening card follows the window size; reopen waits 400 ms.
 
+5. Owner: no resizing, no Edit path, no separate timers (commit 4549bd6). The clip window is
+   now built on `hand_ways_dialog` (the "Hand way in and back" form; `wide=True` adds a side
+   column): Starts at; Comes in (time, How, Turn, Edit path, Starts: below the page / free);
+   Stays (time) + Edit keyframes (Hand motion window, `edit_rest_keyframes`); Goes out (time,
+   How, Turn, Edit path, Ends: below / free / Does not go out). Stored in `clip['glide']`
+   (in_s, out_s, how_*, bend_*, path_in/out, start, end, from, to); old clips migrate on read
+   (`rest_hands.glide_of`). `rest_hands.pose_at` renders in / stay / out. All path windows use
+   `glide_path_dialog.fit_to_screen` (fits the screen, resizable). Tests: 21 in
+   test_rest_hand_moves (5 new WayInStayOutTests); 62 related modules OK.
+
 ## Current state
-NOT PUSHED: 7210a6a, 034e937, 4981f71, 9e33c4a, 38db3be, b6ab38d, and this work (see git log).
+NOT PUSHED: 7210a6a, 034e937, 4981f71, 9e33c4a, 38db3be, b6ab38d, a2c23d6, 11b9574, 71d6e65,
+7b0d2c6, 3d10b78, ccbd572, 4549bd6.
 - Installed in the app folder with a ready note. Not launched; owner tests.
 - Tests: test_rest_hand_moves 13 OK; 20 overlay/timeline/sticker/rest-hand/track modules OK
   (test_rest_hand updated: new clips are On top by default). Offscreen smoke of the window OK.
@@ -74,8 +85,8 @@ NOT PUSHED: 7210a6a, 034e937, 4981f71, 9e33c4a, 38db3be, b6ab38d, and this work 
 - Pre-existing: locked strokescribe.log error in tearDown of test_project_lifecycle / test_setup.
 
 ## Next steps (in order)
-1. Owner tests: Hand panel → Resting hand → Choose picture, Add resting hand clip; double-click
-   the blue clip: add points past the page, Turn +90, Carries a sticker, Under one element.
+1. Owner tests: double-click the blue clip: Comes in / Stays / Goes out times, Edit path,
+   Ends = Does not go out, Edit keyframes; resize the window.
 2. Owner's OK → push branch / PR.
 
 ## Key files
