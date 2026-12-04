@@ -164,6 +164,9 @@ def build_menus(w):
     help_menu.addSeparator()
     help_menu.addAction('Setup && system check…', lambda: w.open_setup())
     help_menu.addAction('Check for updates…', lambda: w.open_updates())
+    # Starts StrokeScribe again from its folder (asks to save first), e.g. after a new
+    # version was installed on this PC. The open project opens again.
+    help_menu.addAction('Restart StrokeScribe', lambda: w.restart_after_update())
     help_menu.addSeparator()
     help_menu.addAction('About StrokeScribe', lambda: w.show_version_info())
     return bar

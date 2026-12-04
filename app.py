@@ -793,6 +793,15 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             self.update_check=StartupCheck(self)
             self.update_check.found.connect(self.update_found)
             QTimer.singleShot(4000,self.update_check.start)
+        # HENRY II 2026-12-04: offline updates. A version installed into this folder writes a
+        # ready note (local_update.py); a note newer than this start offers "Restart now".
+        import local_update
+        self._local_update_stamp=local_update.note_stamp()
+        self.local_update_timer=QTimer(self)
+        self.local_update_timer.setInterval(4000)
+        self.local_update_timer.timeout.connect(self.check_local_update)
+        if not os.environ.get('QT_QPA_PLATFORM')=='offscreen':
+            self.local_update_timer.start()
         self.use_builtin_hand(refresh=False)
         # Setup level chosen in the setup window (Fast/Balanced/Quality/Max).
         import preflight
@@ -9467,6 +9476,36 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         self.banner_update.setText('Details…'); self.banner_update.setEnabled(True)
         self.banner_later.show()
 
+    def check_local_update(self):
+        """A new version was installed into this folder: offer to restart (never automatic)."""
+        import local_update
+        self._local_update_stamp,note=local_update.newer_note(self._local_update_stamp)
+        if note is None:
+            return False
+        name=note['version'] or 'a new version'
+        text=f'✅  {name} was installed on this PC.'
+        if note['changes']:
+            text+=f'  {note["changes"]}'
+        text+='  Restart StrokeScribe to use it.'
+        self._banner_state='updated'
+        self.update_banner_text.setText(text)
+        self.banner_update.setText('Restart now'); self.banner_update.setEnabled(True)
+        self.banner_news.hide()
+        self.banner_later.setText('Later'); self.banner_later.show()
+        self.update_banner.show()
+        if self.home_visible():
+            # The banner sits under Home; ask there instead (Restart / Later).
+            box=QMessageBox(self)
+            box.setWindowTitle('New version installed')
+            box.setIcon(QMessageBox.Icon.Information)
+            box.setText(text.replace('✅  ',''))
+            restart=box.addButton('Restart now',QMessageBox.ButtonRole.AcceptRole)
+            box.addButton('Later',QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is restart:
+                self.restart_after_update()
+        return True
+
     def show_whats_new(self):
         import updater
         version=self.latest_version
@@ -9495,8 +9534,10 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         if not self.confirm_leave_project('restart StrokeScribe'):
             return False
         import updater
+        # HENRY II 2026-12-04: the new window opens the same project again.
+        reopen = None if self.home_visible() else getattr(self, 'project_path', None)
         try:
-            new_process = updater.restart()
+            new_process = updater.restart(reopen=reopen)
         except Exception as exc:
             QMessageBox.warning(self, 'Restart',
                 'Could not launch the new StrokeScribe. This window will stay open.\n\n' + str(exc))

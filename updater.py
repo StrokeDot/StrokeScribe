@@ -696,9 +696,16 @@ def console_python():
     return sys.executable
 
 
-def restart(app_dir=APP_DIR):
-    """Start the updated StrokeScribe (the caller then closes this one)."""
+def restart(app_dir=APP_DIR, reopen=None):
+    """Start the updated StrokeScribe (the caller then closes this one).
+
+    reopen: a project file the new window opens again (HENRY II, 2026-12-04).
+    """
     windowless = Path(sys.executable).name.lower() in ('pythonw.exe', 'strokescribe.exe')   # installed version
     flags = 0 if windowless else getattr(subprocess, 'CREATE_NEW_CONSOLE', 0)
-    subprocess.Popen([sys.executable, '-u', str(Path(app_dir) / 'startup.py')], cwd=str(app_dir),
-                     creationflags=flags)
+    env = dict(os.environ)
+    env.pop('STROKESCRIBE_REOPEN', None)
+    if reopen:
+        env['STROKESCRIBE_REOPEN'] = str(reopen)
+    return subprocess.Popen([sys.executable, '-u', str(Path(app_dir) / 'startup.py')], cwd=str(app_dir),
+                            creationflags=flags, env=env)

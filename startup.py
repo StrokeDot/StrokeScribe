@@ -83,8 +83,16 @@ def main():
             stage('Loading drawing: '+sys.argv[1])
             window.set_drawing(import_svg(Path(sys.argv[1])))
         window.showMaximized(); window.raise_(); window.activateWindow()   # exp.171: always full screen (it sometimes opened half off the screen)
+        # HENRY II 2026-12-04: "Restart now" reopens the project that was open.
+        reopen=os.environ.pop('STROKESCRIBE_REOPEN','')
+        reopen=Path(reopen) if reopen.lower().endswith('.strokescribe') else None
+        if reopen is not None and not reopen.is_file():
+            reopen=None
         if len(sys.argv)<=1:
             window.show_home()          # exp.107: start on Home, not in a project
+            if reopen is not None:
+                stage('Reopening project: '+str(reopen))
+                QTimer.singleShot(0, lambda: window.home_open(str(reopen)))
         window.close_to_home=True       # exp.109: X in a project goes back to Home
         def shown():
             # exp.130: how long starting took, in the user's log (to make it faster).
