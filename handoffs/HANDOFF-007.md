@@ -94,6 +94,12 @@ Date: 2026-12-04 · Written by: HENRY II · Previous: HANDOFF-006
    moved into `resting`) paint the real hand at the move's start; `frame_render.hand_seen` checks real
    pixels; `_camera_move` = (begins, ends, seen). Checked on a COPY of the owner's project: hidden
    33.0-34.3 s (it showed at 33.8). 167 tests OK.
+10. Owner: edit where the red dot ends; a changed path is "Custom". Owner chose: dots always draggable,
+   a dragged dot makes Ends Free ending (green: Starts Free beginning, in Resting hand and Hand motion;
+   drawing / sticker green dots keep their exp.39 rule); Shape says Custom, Speed stays, Turn greys out;
+   picking a shape again drops the path; all hand windows (not the Hand paths overview).
+   `GlidePathDialog.last_moved`, `WayStyleBox.set_custom / on_preset` (stored text unchanged),
+   `hand_ways_dialog.sync_custom`. Tests: 2 new in test_hand_ways_same.
 
 ## Current state
 NOT PUSHED: 7210a6a, 034e937, 4981f71, 9e33c4a, 38db3be, b6ab38d, a2c23d6, 11b9574, 71d6e65,
