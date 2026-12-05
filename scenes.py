@@ -565,51 +565,72 @@ def export_timeline(scenes, folder, settings, hand=None, progress=lambda i, n: N
         if stream_encode.wanted(formats) else None          # exp.26: the WebM made meanwhile
     pngs = stream is None or formats['keep_png'] or formats['mov'] or formats['mp4']
     writer = FrameWriter(stream=stream, png=pngs)  # exp.125: PNGs saved on other threads
+    def state_of(sec):
+        state = state_at(lay, sec)
+        if hidden:
+            active = [(k, f) for k, f in state.active if k not in hidden]
+            state = replace(state, active=active, finished=[k for k in state.finished if k not in hidden],
+                            top=active[-1][0] if active else -1)
+        return state
+
+    def resting(sec, state):
+        """(options, place) of the hand waiting in its corner at `sec` (exp.143), or None."""
+        rest = _resting_options(lay, elements, sec, hidden)
+        if rest is None:
+            return None
+        place = timeline_render.page_place(world, lay, state, elements, width, height)   # exp.161: on the page
+        if rest.get('_flow_next') and not rest.get('hand_link_out'):
+            # exp.225: between two hands that flow into each other: where the way back ended
+            from frame_render import flow_rest_spot
+            spot = flow_rest_spot(dict(rest, _hand_view=timeline_render.hand_camera_zoom(
+                world, lay, state, elements, [c for c in cameras or () if c.get('hand_fixed')], sec)),
+                width, height, timeline_render.element_place(world, lay, state, elements,
+                                                             rest.get('_rest_k', 0), width, height),
+                place, sec)
+            if spot is not None and place is not None:
+                rest = dict(rest, _wait_tip=((spot[0] - place[0]) / max(1., place[2]),
+                                             (spot[1] - place[1]) / max(1., place[3])), _spot_place=place)
+        parks = __import__('stickers').park_clips(titles)                          # exp.44
+        if parks or any(c.get('kind') == camera_clips.MOVE for c in cameras or ()):
+            rest = dict(rest, _hand_moves=camera_clips.hand_moves(
+                list(cameras or ()) + parks, export_hand_starts(scenes, lay, settings)))   # exp.224/236
+        rest = dict(rest, _hand_view=timeline_render.hand_camera_zoom(               # exp.223
+            world, lay, state, elements, [c for c in cameras or () if c.get('hand_fixed')], sec))
+        for weight, start in camera_clips.fixed_hand_weight(cameras or (), sec):     # exp.222
+            place = camera_clips.blend_place(place, timeline_render.page_place(
+                world, lay, state_at(lay, start), elements, width, height), weight)
+        if rest.get('_wait_k') is not None:      # exp.216: a linked hand waits on its page
+            rest = dict(rest, _spot_place=timeline_render.element_place(
+                world, lay, state, elements, rest['_wait_k'], width, height))
+        import stickers
+        rest = dict(rest, _sticker_busy=stickers.busy_spans(titles))          # exp.29
+        return rest, place
+
+    seen_at = {}
+
+    def seen_when(sec):
+        """The owner: whether the waiting hand is on the screen when a camera move begins."""
+        if sec not in seen_at:
+            from PySide6.QtGui import QImage
+            from frame_render import paint_rest_hand, hand_seen
+            found = resting(sec, state_of(sec))
+            blank = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)
+            blank.fill(0)
+            seen_at[sec] = found is not None and hand_seen(paint_rest_hand(blank, found[0], sec, found[1]))
+        return seen_at[sec]
+
     try:
         for n in range(total):
             i = first + n                       # the moment of the video (frames are numbered from 0)
-            state = state_at(lay, i / fps)
-            if hidden:
-                active = [(k, f) for k, f in state.active if k not in hidden]
-                state = replace(state, active=active, finished=[k for k in state.finished if k not in hidden],
-                                top=active[-1][0] if active else -1)
+            state = state_of(i / fps)
             image = timeline_render.compose(world, lay, state, elements, width, height, titles=titles, seconds=i / fps)
-            rest = _resting_options(lay, elements, i / fps, hidden)
-            if rest is not None:                     # exp.143: the hand waiting in its corner
+            found = resting(i / fps, state)
+            if found is not None:                     # exp.143: the hand waiting in its corner
                 from frame_render import paint_rest_hand
-                place = timeline_render.page_place(world, lay, state, elements, width, height)   # exp.161: on the page
-                if rest.get('_flow_next') and not rest.get('hand_link_out'):
-                    # exp.225: between two hands that flow into each other: where the way back ended
-                    from frame_render import flow_rest_spot
-                    spot = flow_rest_spot(dict(rest, _hand_view=timeline_render.hand_camera_zoom(
-                        world, lay, state, elements, [c for c in cameras or () if c.get('hand_fixed')], i / fps)),
-                        width, height, timeline_render.element_place(world, lay, state, elements,
-                                                                     rest.get('_rest_k', 0), width, height),
-                        place, i / fps)
-                    if spot is not None and place is not None:
-                        rest = dict(rest, _wait_tip=((spot[0] - place[0]) / max(1., place[2]),
-                                                     (spot[1] - place[1]) / max(1., place[3])), _spot_place=place)
-                parks = __import__('stickers').park_clips(titles)                          # exp.44
-                if parks or any(c.get('kind') == camera_clips.MOVE for c in cameras or ()):
-                    rest = dict(rest, _hand_moves=camera_clips.hand_moves(
-                        list(cameras or ()) + parks, export_hand_starts(scenes, lay, settings)))   # exp.224/236
-                rest = dict(rest, _hand_view=timeline_render.hand_camera_zoom(               # exp.223
-                    world, lay, state, elements, [c for c in cameras or () if c.get('hand_fixed')], i / fps))
-                for weight, start in camera_clips.fixed_hand_weight(cameras or (), i / fps):     # exp.222
-                    place = camera_clips.blend_place(place, timeline_render.page_place(
-                        world, lay, state_at(lay, start), elements, width, height), weight)
-                if rest.get('_wait_k') is not None:      # exp.216: a linked hand waits on its page
-                    rest = dict(rest, _spot_place=timeline_render.element_place(
-                        world, lay, state, elements, rest['_wait_k'], width, height))
-                import stickers
-                rest = dict(rest, _sticker_busy=stickers.busy_spans(titles))          # exp.29
+                rest, place = found
                 move = next((m for m in lay.moves if m.start < i / fps < m.end), None)
                 if move is not None:          # the owner: not seen when a camera move begins: not seen during it
-                    begun = timeline_render.page_place(world, lay, state_at(lay, move.start), elements, width, height)
-                    for weight, start in camera_clips.fixed_hand_weight(cameras or (), move.start):
-                        begun = camera_clips.blend_place(begun, timeline_render.page_place(
-                            world, lay, state_at(lay, start), elements, width, height), weight)
-                    rest = dict(rest, _camera_move=(move.start, move.end, begun))
+                    rest = dict(rest, _camera_move=(move.start, move.end, seen_when(move.start)))
                 image = paint_rest_hand(image, rest, i / fps, place)
             writer.write(image, folder / f'frame_{n:06d}.png')
             progress(n + 1, total)

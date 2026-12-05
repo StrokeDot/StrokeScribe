@@ -8902,6 +8902,13 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         options=dict(info[0],_sticker_busy=stickers.busy_spans(self.visible_titles()))     # exp.29
         return paint_rest_hand(layer,options,seconds,info[1])
 
+    def hand_seen_at(self,width,height,seconds):
+        """Whether the waiting hand is on the screen at `seconds` (the owner's camera-move rule)."""
+        from frame_render import hand_seen
+        self._at_move_start=True
+        try: return hand_seen(self.rest_hand_layer(width,height,seconds))
+        finally: self._at_move_start=False
+
     def rest_hand_info(self,width,height,seconds,busy_too=False):
         """(options, place) of the waiting hand at `seconds`, ready for paint_rest_hand, or
         None when it is not there (busy_too, exp.224: also while an element's hand draws)."""
@@ -8956,19 +8963,16 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             if self.position*window[1]<window[0]-1e-6 and not busy_too: return None
             box=self.element_view_box(self.scene_index)                    # exp.228
             if box: options=dict(options,_rest_place=(box[0]*width,box[1]*height,box[2]*width,box[3]*height))
-        def place_at(t):
-            place=self.page_place_at(width,height,t) if self.all_scenes() else None     # exp.161: on the page
-            if place is not None:
-                import camera_clips
-                for weight,start in camera_clips.fixed_hand_weight(self.live_clips(),t):   # exp.222
-                    place=camera_clips.blend_place(place,self.page_place_at(width,height,start),weight)
-            return place
-        place=place_at(seconds)
-        if self.all_scenes() and seconds is not None:
+        place=self.page_place_at(width,height,seconds) if self.all_scenes() else None     # exp.161: on the page
+        if place is not None:
+            import camera_clips
+            for weight,start in camera_clips.fixed_hand_weight(self.live_clips(),seconds):   # exp.222
+                place=camera_clips.blend_place(place,self.page_place_at(width,height,start),weight)
+        if self.all_scenes() and seconds is not None and not getattr(self,'_at_move_start',False):
             # the owner: a hand not seen when a camera move begins is not seen during it
             move=next((m for m in self.timeline_layout(width,height).moves if m.start<float(seconds)<m.end),None)
             if move is not None:
-                options=dict(options,_camera_move=(move.start,move.end,place_at(move.start)))
+                options=dict(options,_camera_move=(move.start,move.end,self.hand_seen_at(width,height,move.start)))
         moves=__import__('camera_clips').hand_moves(list(getattr(self,'cameras',()))
                                                     +__import__('stickers').park_clips(self.overlays),   # exp.44
                                                     self.hand_starts())    # exp.224/236

@@ -1453,20 +1453,24 @@ def _motion_state(options, seconds, home, place, size):
 
 def hidden_by_camera_move(width, height, options, seconds):
     """The owner (2026-12-05: the hand popped in from the edge while the camera moved): during a
-    camera move (_camera_move = (begins, ends, the page on the screen when it begins)), a waiting
-    hand that was not seen when the move began is not seen until the move ends. One that was
-    seen stays at its spot of the page, as before."""
+    camera move (_camera_move = (begins, ends, seen: whether the waiting hand was on the screen
+    when it began)), a hand that was not seen is not seen until the move ends. One that was seen
+    stays at its spot of the page, as before."""
     move = options.get('_camera_move')
     if not move or seconds is None:
         return False
-    begins, ends, place = move
-    if not float(begins) < float(seconds) < float(ends):
+    begins, ends, seen = move
+    return float(begins) < float(seconds) < float(ends) and not seen
+
+
+def hand_seen(image):
+    """True when some of the hand itself is on this (otherwise see-through) layer: its picture's
+    see-through margin does not count (the owner's hand was just past the edge, only that inside)."""
+    if image is None:
         return False
-    from PySide6.QtCore import QRectF
-    start = dict(options, _camera_move=None)
-    rect = rest_rect(width, height, start, float(begins), place)
-    return rect is None or _hidden(start, float(begins)) >= 1. \
-        or not rect.intersects(QRectF(0., 0., float(width), float(height)))
+    import numpy as np
+    a = np.frombuffer(bytes(image.constBits())[:image.sizeInBytes()], np.uint8)
+    return bool(a.reshape(image.height(), image.bytesPerLine() // 4, 4)[:, :image.width(), 3].any())
 
 
 def paint_rest_hand(frame, options, seconds=None, place=None):
