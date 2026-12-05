@@ -178,9 +178,25 @@ def save(path, project):
         path = path.with_suffix(SUFFIX)
     data = dict(project, format=FORMAT, version=VERSION)
     temp = path.with_name(path.name + '.saving')
-    temp.write_text(json.dumps(data, separators=(',', ':')), encoding='utf-8')
-    temp.replace(path)
+    try:
+        temp.write_text(json.dumps(data, separators=(',', ':')), encoding='utf-8')
+        temp.replace(path)
+    except (FileNotFoundError, PermissionError) as exc:
+        if not path.parent.is_dir():
+            raise OSError(f'The folder {path.parent} does not exist. Use Save As and pick another folder.') from exc
+        raise OSError(blocked_text(path.parent)) from exc
     return path
+
+
+def blocked_text(folder):
+    """The plain message when the folder is there but saving in it is refused (on Windows this is
+    usually Controlled folder access, which Python reports as 'No such file or directory')."""
+    return (f'Windows blocked StrokeScribe from saving in {folder}.\n\n'
+            'Your work is still open; nothing was lost. Either:\n'
+            '• Windows Security → Virus & threat protection → Ransomware protection → Allow an app '
+            'through Controlled folder access → add StrokeScribe.exe (in the app\'s runtime folder), '
+            'then save again; or\n'
+            '• use Save As and pick a folder outside Documents.')
 
 
 def load(path):
