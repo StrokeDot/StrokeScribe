@@ -75,10 +75,15 @@ Date: 2026-12-04 · Written by: HENRY II · Previous: HANDOFF-006
      `camera_clips.ways_data` carries it through `hand_moves` / `hand_signature` (r[16]).
    - Tests: test_hand_ways_same (new, 8); test_motion_start and test_menus_agree updated to the new
      windows (the exp.65 "an ending, not a checkbox" rule is replaced by the owner's tick box).
+7. Owner's save failed: "[Errno 2] No such file ... NewBook.strokescribe.saving". Cause: Windows
+   Controlled folder access (turned on 2026-12-05, PC HANDOFF-080) blocks runtime\StrokeScribe.exe from
+   writing in Documents (Defender event 1123). Owner allows the app in Windows Security. `projects.save`
+   now says plainly when Windows refuses a folder (`blocked_text`) or the folder is missing.
+   Test: test_save_blocked (new, 3). Commit 87031ff.
 
 ## Current state
 NOT PUSHED: 7210a6a, 034e937, 4981f71, 9e33c4a, 38db3be, b6ab38d, a2c23d6, 11b9574, 71d6e65,
-7b0d2c6, 3d10b78, ccbd572, 4549bd6, 5847c7f, and the point 6 commit.
+7b0d2c6, 3d10b78, ccbd572, 4549bd6, 5847c7f, fdc61a3, 87031ff.
 - Installed in the app folder with a ready note. Not launched; owner tests.
 - Tests: test_rest_hand_moves 13 OK; 20 overlay/timeline/sticker/rest-hand/track modules OK
   (test_rest_hand updated: new clips are On top by default). Offscreen smoke of the window OK.
@@ -97,7 +102,7 @@ NOT PUSHED: 7210a6a, 034e937, 4981f71, 9e33c4a, 38db3be, b6ab38d, a2c23d6, 11b95
 
 ## Open problems
 - When shipping: add test_local_update, test_hand_out_of_camera, test_engine_move,
-  test_rest_hand_moves to the two workflow test chains (2 places each).
+  test_rest_hand_moves, test_hand_ways_same, test_save_blocked to the two workflow test chains (2 places each).
 - Pre-existing: locked strokescribe.log error in tearDown of test_project_lifecycle / test_setup.
 
 ## Next steps (in order)
