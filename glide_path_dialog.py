@@ -235,6 +235,8 @@ class PathCanvas(QWidget):
 
 
 class GlidePathDialog(QDialog):
+    last_moved = (False, False)     # (green dot, red dot) dragged in the last accepted window
+
     def __init__(self, parent, frame, a, b, keys, preset, style, title):
         super().__init__(parent)
         self.setWindowTitle(title)
@@ -265,6 +267,17 @@ class GlidePathDialog(QDialog):
 
     def reset(self):
         self.canvas.keys = list(self.preset); self.canvas.update()
+
+    def accept(self):
+        # the owner: a dot dragged here makes Starts / Ends free (hand_ways_dialog reads this)
+        canvas = self.canvas
+        GlidePathDialog.last_moved = (tuple(canvas.a) != self._a0, tuple(canvas.b) != self._b0)
+        super().accept()
+
+    def exec(self):
+        self._a0, self._b0 = tuple(self.canvas.a), tuple(self.canvas.b)
+        GlidePathDialog.last_moved = (False, False)
+        return super().exec()
 
     def showEvent(self, event):
         super().showEvent(event)

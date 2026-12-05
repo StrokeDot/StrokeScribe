@@ -638,16 +638,49 @@ class WayStyleBox(QWidget):
         self.shape = QComboBox(); self.shape.addItems(list(GLIDE_SHAPES)); self.shape.setToolTip('Its shape')
         self.speed = QComboBox(); self.speed.addItems(list(GLIDE_SPEEDS)); self.speed.setToolTip('Its speed')
         lay.addWidget(self.shape, 1); lay.addWidget(self.speed, 1)
+        self.preset_shape = None               # the owner: the shape under "Custom" (its own path)
+        self.on_preset = None                  # called when a preset shape is picked over Custom
         self.setCurrentText(value or 'Smooth')
+        self.shape.currentIndexChanged.connect(self._shape_picked)
 
     def currentText(self):
         from frame_render import join_style
-        return join_style(self.shape.currentText(), self.speed.currentText())
+        shape = self.preset_shape if self.is_custom() else self.shape.currentText()
+        return join_style(shape, self.speed.currentText())
 
     def setCurrentText(self, value):
         from frame_render import split_style
         shape, speed = split_style(value)
-        self.shape.setCurrentText(shape); self.speed.setCurrentText(speed or 'Smooth')
+        if self.is_custom():
+            self.preset_shape = shape
+        else:
+            self.shape.setCurrentText(shape)
+        self.speed.setCurrentText(speed or 'Smooth')
+
+    def is_custom(self):
+        return self.preset_shape is not None
+
+    def set_custom(self, on):
+        """The owner: a way whose path was changed in Edit path is no longer Straight, Curve...: its
+        shape says Custom (the speed stays). Picking a shape again goes back to that preset."""
+        if bool(on) == self.is_custom():
+            return
+        self.shape.blockSignals(True)
+        if on:
+            self.preset_shape = self.shape.currentText()
+            self.shape.addItem('Custom'); self.shape.setCurrentText('Custom')
+            self.shape.setToolTip('Custom: your own path (Edit path). Pick a shape to go back to that preset.')
+        else:
+            shape, self.preset_shape = self.preset_shape, None
+            self.shape.removeItem(self.shape.findText('Custom'))
+            self.shape.setCurrentText(shape); self.shape.setToolTip('Its shape')
+        self.shape.blockSignals(False)
+
+    def _shape_picked(self, *_):
+        if self.is_custom() and self.shape.currentText() != 'Custom':
+            picked = self.shape.currentText()
+            self.set_custom(False); self.shape.setCurrentText(picked)
+            if self.on_preset: self.on_preset()
 
 
 def help_label(text, tip):
@@ -2177,11 +2210,15 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             dialog=GlidePathDialog(self,img,a,b,keys,preset_keyframes(a,b,style,(FW/2.,FH/2.),bend),style,
                                    'Resting hand path: '+('comes in' if which=='in' else 'goes out'))
             dialog.canvas.hand=hand_picture()
-            dialog.canvas.movable_start=which=='in' and ui['starts'].currentData()=='free'
-            dialog.canvas.movable_end=which=='out' and ui['ends'].currentData()=='free'
+            # the owner: the dots can always be dragged; a dragged dot makes Starts / Ends free
+            dialog.canvas.movable_start=which=='in'
+            dialog.canvas.movable_end=which=='out'
             if dialog.exec()!=QDialog.DialogCode.Accepted: return False
-            if dialog.canvas.movable_start: clip['frm']=to_page(dialog.canvas.a)
-            if dialog.canvas.movable_end: clip['to']=to_page(dialog.canvas.b)
+            moved_a,moved_b=GlidePathDialog.last_moved
+            if which=='in' and (moved_a or ui['starts'].currentData()=='free'):
+                clip['frm']=to_page(dialog.canvas.a)
+                if moved_a: ui['starts'].setCurrentIndex(max(0,ui['starts'].findData('free')))
+            if which=='out' and (moved_b or ui['ends'].currentData()=='free'): clip['to']=to_page(dialog.canvas.b)
             return dialog.keyframes()
         ui=self.hand_ways_dialog('Resting hand',dict(
             go=max(.1,g['in_s']) if g['in_s'] else .8,back=g['out_s'],how_in=g['how_in'],how_out=g['how_out'],
@@ -2217,6 +2254,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
                                         'free':'It goes to where you put the red dot (Edit path of Goes out).'}
                                        .get(ui['ends'].currentData(),''))
             for w_ in (ui['how_in'],ui['bend_in']): w_.setEnabled(ui['go'].value()>0)
+            ui['sync_custom']()
         ui['starts'].currentIndexChanged.connect(explain); ui['ends'].currentIndexChanged.connect(explain)
         ui['go'].valueChanged.connect(explain); ui['out_on'].toggled.connect(explain); explain()
         # the hand itself, beside the ways
@@ -7932,9 +7970,10 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             dialog.canvas.movable_start=source[2]
             note=source[3]
         else:
-            dialog.canvas.movable_end=bool(free_end)
+            dialog.canvas.movable_end=item.get('hand_way')!='Comes in and leaves' or bool(mine)    # the owner
             note=('Free ending: drag the red dot to where the hand ends (it stays there; the next hand starts there).'
-                  if free_end else 'The hand goes back to where it waits. For your own spot, set Ends to Free ending.')
+                  if free_end else 'The hand goes back to where it waits. Drag the red dot for your own spot (Ends '
+                                   'becomes Free ending).')
         if note:
             label=QLabel(note); label.setWordWrap(True); label.setObjectName('muted')
             dialog.layout().insertWidget(1,label)
@@ -7945,7 +7984,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             if mine: self._start_pending=pending
             else:
                 self.record_structure('sticker hand start'); self.apply_start_move(pending)
-        if which=='out' and free_end:
+        if which=='out' and (free_end or GlidePathDialog.last_moved[1]):
             bx,by=dialog.canvas.b
             spot=(round((bx-x0)/max(1.,x1-x0),4),round((by-y0)/max(1.,y1-y0),4))
             if mine: self._free_end_pending=spot
@@ -8020,6 +8059,16 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         how_in=style(values.get('how_in')); how_out=style(values.get('how_out'))
         bend_in=bending(values.get('bend_in')); bend_out=bending(values.get('bend_out'))
         paths=dict(values.get('paths') or {})
+        def sync_custom():
+            # the owner: a way with its own path (Edit path) is Custom; Turn only bends the presets
+            for which,how,bend in (('in',how_in,bend_in),('out',how_out,bend_out)):
+                how.set_custom(which in paths)
+                bend.setEnabled(how.isEnabled() and which not in paths)
+        def preset_picked(which):
+            def picked():
+                paths.pop(which,None); sync_custom()
+            return picked
+        how_in.on_preset=preset_picked('in'); how_out.on_preset=preset_picked('out')
         tip=('How the hand moves on its way: its shape and its speed, in any combination. Shape: '
              'Straight; Curve: a gentle arc; Swoop: a big sweep through the picture; Circle: round in half '
              'a circle. Speed: Smooth eases out and gently into place; Steady: the same speed all the way; '
@@ -8037,6 +8086,10 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
                 if keys is not False:
                     if keys: paths[which]=keys
                     else: paths.pop(which,None)
+                    from glide_path_dialog import GlidePathDialog
+                    if which=='out' and GlidePathDialog.last_moved[1] and ends.findData('free')>=0:
+                        ends.setCurrentIndex(ends.findData('free'))     # the owner: the red dot was dragged
+                    sync_custom()
             button.clicked.connect(clicked)
             button.setToolTip('Drag keyframes on the video to give this way its own path (the chosen way '
                               'gives the first keyframes and its speed).')
@@ -8083,6 +8136,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         if out_on is not None:
             def out_switched(*_):
                 for w_ in (back,how_out,bend_out,out_path,ends): w_.setEnabled(out_on.isChecked())
+                sync_custom()
             out_on.toggled.connect(out_switched); out_switched()
         # exp.69 (the user: add the little explanations): what the chosen Starts / Ends will do
         start_note=QLabel(); start_note.setWordWrap(True); start_note.setObjectName('panelHint')
@@ -8104,7 +8158,8 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         starts.currentIndexChanged.connect(lambda *_: setattr(self,'_free_begin_chosen',starts.currentData()=='free'))
         ends.currentIndexChanged.connect(lambda *_: setattr(self,'_free_ending_chosen',ends.currentData()=='free'))
         self._free_end_pending=None; self._start_pending=None
-        return dict(dialog=dialog,form=form,go=go,back=back,how_in=how_in,how_out=how_out,
+        sync_custom()
+        return dict(sync_custom=sync_custom,dialog=dialog,form=form,go=go,back=back,how_in=how_in,how_out=how_out,
                     bend_in=bend_in,bend_out=bend_out,paths=paths,out_path=out_path,starts=starts,ends=ends,
                     start_note=start_note,end_note=end_note,outer=outer,columns=columns,out_on=out_on,in_path=in_path)
 
@@ -8362,7 +8417,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
                                f'Hand path: element {k+1}, '+('to the drawing' if which=='in' else 'back'))
         dialog.canvas.hand=snap['hand']            # exp.219: Play shows the hand itself
         free=which=='out' and getattr(self,'_free_ending_chosen',False)
-        dialog.canvas.movable_end=free             # exp.38: Free ending: drag the red dot
+        dialog.canvas.movable_end=which=='out'     # exp.38; the owner: always (dragging it makes Ends free)
         source=self.green_dot(k,snap,getattr(self,'_free_begin_chosen',False)) if which=='in' else None
         if source is not None:
             # exp.39/41: the green dot is where the hand is then; dragging it moves that spot
@@ -8372,7 +8427,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         if dialog.exec()!=QDialog.DialogCode.Accepted: return False
         if source is not None and source[2] and tuple(dialog.canvas.a)!=tuple(snap['a']):
             self._start_pending=self.start_move(snap,source[0],source[1],dialog.canvas.a)
-        if free:
+        if free or (which=='out' and GlidePathDialog.last_moved[1]):
             W,H=snap['size']; px,py,pw,ph=snap.get('place') or (0.,0.,float(W),float(H))
             bx,by=dialog.canvas.b
             self._free_end_pending=(round((bx-px)/max(1.,pw),4),round((by-py)/max(1.,ph),4))
@@ -8752,13 +8807,16 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
                                    'Hand motion path: '+('goes there (drag the red dot to where it goes)' if which=='in'
                                                          else 'goes back'))
             dialog.canvas.hand=(options['hand'],(float(ax),float(ay)),rect.width())
-            dialog.canvas.movable_start=which=='in' and free_start and bool(dots[True][2])
-            dialog.canvas.movable_end=which=='in' or free_end
+            # the owner: the dots can always be dragged; a dragged dot makes Starts / Ends free
+            dialog.canvas.movable_start=which=='in' and bool(dots[True][2])
+            dialog.canvas.movable_end=True
             if dialog.exec()!=QDialog.DialogCode.Accepted: return False
+            moved_a,moved_b=GlidePathDialog.last_moved
             if which=='in':
                 spots['dest']=tuple(dialog.canvas.b)
-                if dialog.canvas.movable_start: spots['a']=tuple(dialog.canvas.a)
-            elif free_end:
+                if moved_a or free_start: spots['a']=tuple(dialog.canvas.a)
+                if moved_a: ui['starts'].setCurrentIndex(max(0,ui['starts'].findData('free')))
+            elif free_end or moved_b:
                 spots['to']=tuple(dialog.canvas.b)
             return dialog.keyframes()
         ui=self.hand_ways_dialog('Hand motion',dict(

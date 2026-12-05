@@ -82,6 +82,34 @@ class GoesOutTickBox(unittest.TestCase):
         self.assertIsNone(ui['out_on'])
         self.assertTrue(ui['back'].isEnabled())
 
+    def test_a_changed_path_is_custom(self):
+        # the owner: change the path in Edit path and its shape says Custom (the speed stays)
+        ui = self.dialog(how_out='Curve + Steady', paths={'out': [(.5, -.2)]})
+        how = ui['how_out']
+        self.assertEqual(how.shape.currentText(), 'Custom')
+        self.assertEqual(how.speed.currentText(), 'Steady')
+        self.assertEqual(how.currentText(), 'Curve + Steady')            # stored as before
+        self.assertFalse(ui['bend_out'].isEnabled())                      # Turn bends presets only
+        self.assertNotEqual(ui['how_in'].shape.currentText(), 'Custom')
+        how.shape.setCurrentText('Straight')                              # back to a preset
+        self.assertNotIn('out', ui['paths'])
+        self.assertEqual(how.currentText(), 'Steady')
+        self.assertTrue(ui['bend_out'].isEnabled())
+
+    def test_dragging_the_red_dot_makes_a_free_ending(self):
+        import app, glide_path_dialog
+
+        def edit(which, style, bend, keys):           # Edit path: the red dot was dragged
+            glide_path_dialog.GlidePathDialog.last_moved = (False, True)
+            return None
+        owner = QWidget(); self.addCleanup(owner.deleteLater)
+        ui2 = app.Window.hand_ways_dialog(owner, 'test', dict(go=1., back=1., paths={}), edit)
+        self.assertIsNone(ui2['ends'].currentData())
+        ui2['out_path'].click()
+        self.assertEqual(ui2['ends'].currentData(), 'free')
+        ui2['in_path'].click()                                             # the way in: Ends untouched
+        self.assertEqual(ui2['ends'].currentData(), 'free')
+
     def test_resting_hand_ends_has_no_stay_choice(self):
         import rest_hands
         self.assertNotIn('stay', [d for _, d in rest_hands.ENDS_WAYS])
