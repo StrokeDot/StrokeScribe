@@ -88,6 +88,12 @@ Date: 2026-12-04 · Written by: HENRY II · Previous: HANDOFF-006
    `app.rest_hand_info` and the export (`scenes.py`). Only the waiting hand and only element-to-element
    camera moves (lay.moves); Zoom clips untouched. A hand seen at the start stays on its page spot (as
    before). Test: test_hand_camera_move (new, 3). Commit 08c043a.
+9. Owner: "exactly the same error". Point 8 counted the hand picture's box (with its see-through
+   margin) as seen, and used the current moment's options. Now the app (`hand_seen_at`, paints
+   `rest_hand_layer` at the move start) and the export (`seen_when`, the export's waiting-hand steps
+   moved into `resting`) paint the real hand at the move's start; `frame_render.hand_seen` checks real
+   pixels; `_camera_move` = (begins, ends, seen). Checked on a COPY of the owner's project: hidden
+   33.0-34.3 s (it showed at 33.8). 167 tests OK.
 
 ## Current state
 NOT PUSHED: 7210a6a, 034e937, 4981f71, 9e33c4a, 38db3be, b6ab38d, a2c23d6, 11b9574, 71d6e65,
