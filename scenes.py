@@ -603,6 +603,13 @@ def export_timeline(scenes, folder, settings, hand=None, progress=lambda i, n: N
                         world, lay, state, elements, rest['_wait_k'], width, height))
                 import stickers
                 rest = dict(rest, _sticker_busy=stickers.busy_spans(titles))          # exp.29
+                move = next((m for m in lay.moves if m.start < i / fps < m.end), None)
+                if move is not None:          # the owner: not seen when a camera move begins: not seen during it
+                    begun = timeline_render.page_place(world, lay, state_at(lay, move.start), elements, width, height)
+                    for weight, start in camera_clips.fixed_hand_weight(cameras or (), move.start):
+                        begun = camera_clips.blend_place(begun, timeline_render.page_place(
+                            world, lay, state_at(lay, start), elements, width, height), weight)
+                    rest = dict(rest, _camera_move=(move.start, move.end, begun))
                 image = paint_rest_hand(image, rest, i / fps, place)
             writer.write(image, folder / f'frame_{n:06d}.png')
             progress(n + 1, total)

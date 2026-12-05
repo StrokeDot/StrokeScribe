@@ -1451,6 +1451,24 @@ def _motion_state(options, seconds, home, place, size):
     return pos, (out if pos is not None else None)
 
 
+def hidden_by_camera_move(width, height, options, seconds):
+    """The owner (2026-12-05: the hand popped in from the edge while the camera moved): during a
+    camera move (_camera_move = (begins, ends, the page on the screen when it begins)), a waiting
+    hand that was not seen when the move began is not seen until the move ends. One that was
+    seen stays at its spot of the page, as before."""
+    move = options.get('_camera_move')
+    if not move or seconds is None:
+        return False
+    begins, ends, place = move
+    if not float(begins) < float(seconds) < float(ends):
+        return False
+    from PySide6.QtCore import QRectF
+    start = dict(options, _camera_move=None)
+    rect = rest_rect(width, height, start, float(begins), place)
+    return rect is None or _hidden(start, float(begins)) >= 1. \
+        or not rect.intersects(QRectF(0., 0., float(width), float(height)))
+
+
 def paint_rest_hand(frame, options, seconds=None, place=None):
     """The hand waiting in its corner, painted on (a copy of) the frame (place: the page on
     the screen, exp.161)."""
@@ -1464,6 +1482,8 @@ def paint_rest_hand(frame, options, seconds=None, place=None):
             spans = stickers.busy_spans(options['overlays'])
         if spans and any(a <= float(seconds) <= b for a, b in spans):
             return frame
+    if hidden_by_camera_move(frame.width(), frame.height(), options, seconds):
+        return frame
     rect = rest_rect(frame.width(), frame.height(), options, seconds, place)
     shown = 1. - _hidden(options, seconds)
     if rect is None or shown <= 0:
