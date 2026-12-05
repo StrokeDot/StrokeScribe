@@ -1363,7 +1363,8 @@ def _moves_of(options):
                               line=r[12] if len(r) > 12 else None,                      # exp.46
                               screen=r[13] if len(r) > 13 else None,                    # exp.51
                               glide=r[14] if len(r) > 14 else None,                     # exp.64
-                              out=r[15] if len(r) > 15 else None))                      # SPEC-001
+                              out=r[15] if len(r) > 15 else None,                       # SPEC-001
+                              ways=dict(r[16]) if len(r) > 16 and r[16] else None))     # the owner
     return tuple(found)
 
 
@@ -1401,6 +1402,30 @@ def _motion_state(options, seconds, home, place, size):
             pts = [(px + float(x) * pw, py + float(y) * ph) for x, y in m['path']]
         back = m.get('back', True) is not False
         origin = pos if pos is not None else home
+        w = m.get('ways')
+        if w:
+            # the owner (the same as the other Hand windows): it goes there (its own time, way and
+            # path), stays, and goes back (where it started, or a free ending) or does not go back
+            dest = pts[0] if pts else origin
+            out_on = w.get('out', True) is not False
+            tin = max(0., min(float(w.get('in_s') or 0), length))
+            tout = max(0., min(float(w.get('out_s') or 0), length - tin)) if out_on else 0.
+            free = out_on and w.get('end') == 'free' and len(pts) > 1
+            target = pts[1] if free else origin
+            centre = (float(size[0]) / 2., float(size[1]) / 2.)
+            if t < start + length:
+                if tin > 0 and t < start + tin:
+                    return glide_point(origin, dest, (t - start) / tin, w.get('how_in') or 'Smooth', centre,
+                                       w.get('bend_in') or 'Auto', w.get('path_in')), None
+                if tout > 0 and t > start + length - tout:
+                    return glide_point(dest, target, (t - (start + length - tout)) / tout, w.get('how_out') or 'Smooth',
+                                       centre, w.get('bend_out') or 'Auto', w.get('path_out')), None
+                return dest, None
+            if out_on and not free:
+                continue                         # back where it started (still parked there, or its corner)
+            pos = target if out_on else dest
+            until, glide, out = m.get('until'), m.get('glide'), m.get('out')
+            continue
         if t < start + length:
             # exp.49 (the user: "goes back to its corner" made no sense): back is back to where it
             # started (its green dot), not to the corner

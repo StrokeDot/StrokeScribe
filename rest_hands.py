@@ -136,8 +136,8 @@ def goes_under(item, k, order, elements, tracks):
 # (its keyframes move it), and goes out (its own time, way and path) or does not go out.
 # 'glide': in_s, how_in, bend_in, path_in, start (None: from below / 'free': from 'from'),
 # out_s, how_out, bend_out, path_out, end (None: leaves below / 'free': to 'to' / 'stay').
-ENDS_WAYS = (('Leaves below the page', None), ('Free ending: where you put it (Edit path: drag the red dot)', 'free'),
-             ('Does not go out (stays at its spot to the end of its clip)', 'stay'))
+# 'stay' (does not go out) is the Goes out tick box in the window, not a choice of Ends
+ENDS_WAYS = (('Leaves below the page', None), ('Free ending: where you put it (Edit path: drag the red dot)', 'free'))
 STARTS_WAYS = (('From below the page', None), ('Free beginning: where you put it (Edit path: drag the green dot)', 'free'))
 
 

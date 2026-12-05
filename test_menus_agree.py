@@ -50,16 +50,24 @@ class MenusAgree(unittest.TestCase):
             opener()
         return seen
 
-    def test_stays_where_it_finished_is_an_ending_not_a_checkbox(self):
+    def test_going_back_is_a_tick_box(self):
+        # HENRY II, 2026-12-05 (the owner: going out is a choice you click or not, the same in the
+        # three Hand windows): "Stays where it finished" is the Back tick box, no longer an Ends choice
         w = self.w
-        seen = self.boxes(lambda: w.edit_hand_glide(0), lambda s, e: e.setCurrentIndex(e.findData('link')))
-        self.assertFalse(any('Stays where it finished' in c for c in seen['checks']))
-        self.assertTrue(any('Stays where it finished' in x for x in seen['texts'][1]))
+
+        def untick(s, e):
+            next(c for c in e.window().findChildren(QCheckBox) if c.text() == 'Back').setChecked(False)
+        seen = self.boxes(lambda: w.edit_hand_glide(0), untick)
+        self.assertIn('Back', seen['checks'])
+        self.assertFalse(any('Stays where it finished' in x for x in seen['texts'][1]))
         self.assertTrue(w.scenes[0].get('hand_link'))
         self.assertIsNone(w.scenes[0].get('hand_flow'))
-        seen = self.boxes(lambda: w.edit_hand_glide(0))
-        self.assertEqual(seen['ends'].currentData(), 'link')                 # shown as it is
-        self.boxes(lambda: w.edit_hand_glide(0), lambda s, e: e.setCurrentIndex(0))
+        seen = self.boxes(lambda: w.edit_hand_glide(0), lambda s, e: None)
+        box = next(c for c in seen['ends'].window().findChildren(QCheckBox) if c.text() == 'Back')
+        self.assertFalse(box.isChecked())                                    # shown as it is
+        self.assertFalse(seen['ends'].isEnabled())
+        self.boxes(lambda: w.edit_hand_glide(0),
+                   lambda s, e: next(c for c in e.window().findChildren(QCheckBox) if c.text() == 'Back').setChecked(True))
         self.assertFalse(w.scenes[0].get('hand_link'))
 
     def test_the_sticker_window_has_in_from_below_and_the_panel_only_says_it(self):
@@ -86,7 +94,7 @@ class MenusAgree(unittest.TestCase):
         texts = []
 
         def look(dialog):
-            texts.extend(l.text() + ' ' + l.toolTip() for l in dialog.findChildren(QLabel))
+            texts.extend(l.text() + ' ' + l.toolTip() for l in dialog.findChildren(QLabel) + dialog.findChildren(QCheckBox))
             return QDialog.DialogCode.Rejected
         with mock.patch.object(QDialog, 'exec', look):
             w.edit_hand_glide(0)

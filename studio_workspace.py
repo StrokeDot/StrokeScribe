@@ -1586,6 +1586,21 @@ class StageTimeline(QFrame):
             if int(item.get('track',0)) in self.text_hidden or item.get('off'): fill.setAlpha(70)
             p.setPen(QPen(QColor('white') if chosen else fill.lighter(130),2 if chosen else 1)); p.setBrush(fill)
             p.drawRoundedRect(r,5,5)
+            # the owner: comes in / stays / goes out, the lighter ramps of a Hand motion clip
+            import rest_hands
+            g=rest_hands.glide_of(item)
+            total=max(.05,float(item.get('duration',3)))
+            tin=max(0.,min(float(g.get('in_s',0) or 0),total))
+            tout=0. if g.get('end')=='stay' else max(0.,min(float(g.get('out_s',0) or 0),total-tin))
+            a,b=tin/total*r.width(),tout/total*r.width()
+            p.save(); ramp_path=QPainterPath(); ramp_path.addRoundedRect(r,5,5); p.setClipPath(ramp_path)
+            p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(255,255,255,55))
+            from PySide6.QtGui import QPolygonF
+            if a>0:
+                p.drawPolygon(QPolygonF([QPointF(r.left(),r.bottom()),QPointF(r.left()+a,r.top()),QPointF(r.left()+a,r.bottom())]))
+            if b>0:
+                p.drawPolygon(QPolygonF([QPointF(r.right()-b,r.top()),QPointF(r.right(),r.bottom()),QPointF(r.right()-b,r.bottom())]))
+            p.restore()
             self._draw_icon(p,'hand',QPointF(r.left()+10,r.center().y()),'#FFFFFF',11)
             if r.width()>40:
                 bits=[]
@@ -1700,6 +1715,7 @@ class StageTimeline(QFrame):
             # exp.124: getting there / stays / coming back: the two ramps are lighter.
             total=max(.4,float(clip['duration']))
             a=float(clip.get('in_s',1.2))/total*r.width(); b=float(clip.get('out_s',1.2))/total*r.width()
+            if (clip.get('ways') or {}).get('out') is False: b=0.     # the owner: a Hand motion that does not go back
             ramp=QColor(255,255,255,55)
             p.save(); clip_path=QPainterPath(); clip_path.addRoundedRect(r,5,5); p.setClipPath(clip_path)
             p.setPen(Qt.PenStyle.NoPen); p.setBrush(ramp)

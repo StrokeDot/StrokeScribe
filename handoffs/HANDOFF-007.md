@@ -60,9 +60,25 @@ Date: 2026-12-04 · Written by: HENRY II · Previous: HANDOFF-006
    `glide_path_dialog.fit_to_screen` (fits the screen, resizable). Tests: 21 in
    test_rest_hand_moves (5 new WayInStayOutTests); 62 related modules OK.
 
+6. Owner: "the three options should have the same" (2026-12-05). Owner chose: the tick box in all
+   three windows, and Hand motion on the same form.
+   - `hand_ways_dialog`: `values['out']` adds a Back / Goes out tick box (not ticked greys out the way back
+     and Ends; `stay_note`); returns `out_on`, `in_path`. Windows without 'out' (stickers) are unchanged.
+   - Drawing hand: "Stays where it finished" moved from Ends to the tick box (still `hand_link`).
+   - Resting hand: the tick box replaces Ends = Does not go out (still stored as glide end 'stay');
+     `rest_hands.ENDS_WAYS` lost 'stay'. The blue clip shows the lighter in / out ramps.
+   - Hand motion (`edit_hand_motion`, `motion_ways`): Starts at; Goes there (time, How, Turn, Edit
+     path: red dot = where it goes, Starts); Stays; Goes back tick box (time, How, Turn, Edit path,
+     Ends: back where it started / free ending); When it ends. Stored: clip in_s/out_s, `clip['ways']`
+     (out, how/bend/path in/out, end), path = [where it goes] (+ [free ending]). Old clips (no 'ways')
+     render as before (`frame_render._motion_state`); OK in the window converts them.
+     `camera_clips.ways_data` carries it through `hand_moves` / `hand_signature` (r[16]).
+   - Tests: test_hand_ways_same (new, 8); test_motion_start and test_menus_agree updated to the new
+     windows (the exp.65 "an ending, not a checkbox" rule is replaced by the owner's tick box).
+
 ## Current state
 NOT PUSHED: 7210a6a, 034e937, 4981f71, 9e33c4a, 38db3be, b6ab38d, a2c23d6, 11b9574, 71d6e65,
-7b0d2c6, 3d10b78, ccbd572, 4549bd6.
+7b0d2c6, 3d10b78, ccbd572, 4549bd6, 5847c7f, and the point 6 commit.
 - Installed in the app folder with a ready note. Not launched; owner tests.
 - Tests: test_rest_hand_moves 13 OK; 20 overlay/timeline/sticker/rest-hand/track modules OK
   (test_rest_hand updated: new clips are On top by default). Offscreen smoke of the window OK.
@@ -85,8 +101,8 @@ NOT PUSHED: 7210a6a, 034e937, 4981f71, 9e33c4a, 38db3be, b6ab38d, a2c23d6, 11b95
 - Pre-existing: locked strokescribe.log error in tearDown of test_project_lifecycle / test_setup.
 
 ## Next steps (in order)
-1. Owner tests: double-click the blue clip: Comes in / Stays / Goes out times, Edit path,
-   Ends = Does not go out, Edit keyframes; resize the window.
+1. Owner tests: the Goes out / Back tick box in the three windows; the Hand motion window (Goes
+   there's Edit path red dot, Stays, Goes back, free ending); the ramps on the blue clip.
 2. Owner's OK → push branch / PR.
 
 ## Key files

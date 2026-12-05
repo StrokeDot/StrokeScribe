@@ -2143,11 +2143,13 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         def live():
             """The clip as the windows have it now (Try, Play and Edit path show it)."""
             stay=stays.value() if ui else 0.
-            go,back=ui['go'].value(),(0. if ui['ends'].currentData()=='stay' else ui['back'].value())
+            out=ui['out_on'].isChecked()
+            go,back=ui['go'].value(),(ui['back'].value() if out else 0.)
             glide=dict(in_s=go,out_s=ui['back'].value(),how_in=ui['how_in'].currentText(),
                        how_out=ui['how_out'].currentText(),bend_in=ui['bend_in'].currentText(),
                        bend_out=ui['bend_out'].currentText(),path_in=ui['paths'].get('in'),
-                       path_out=ui['paths'].get('out'),start=ui['starts'].currentData(),end=ui['ends'].currentData())
+                       path_out=ui['paths'].get('out'),start=ui['starts'].currentData(),
+                       end=ui['ends'].currentData() if out else 'stay')
             if clip['frm']: glide['from']=clip['frm']
             if clip['to']: glide['to']=clip['to']
             out=dict(item,start=starts_at.value(),duration=max(.2,go+stay+back),x=clip['x'],y=clip['y'],
@@ -2184,13 +2186,16 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         ui=self.hand_ways_dialog('Resting hand',dict(
             go=max(.1,g['in_s']) if g['in_s'] else .8,back=g['out_s'],how_in=g['how_in'],how_out=g['how_out'],
             bend_in=g['bend_in'],bend_out=g['bend_out'],paths={k:v for k,v in (('in',g.get('path_in')),('out',g.get('path_out'))) if v},
-            starts=rest_hands.STARTS_WAYS,start=g.get('start'),ends=rest_hands.ENDS_WAYS,end=g.get('end')),edit_path,wide=True)
+            starts=rest_hands.STARTS_WAYS,start=g.get('start'),ends=rest_hands.ENDS_WAYS,end=g.get('end'),
+            out=g.get('end')!='stay',stay_note='It does not go out: it stays at its spot to the end of its clip (a clip '
+                                                'right after it carries on from there).'),edit_path,wide=True)
         dialog,form=ui['dialog'],ui['form']
         ui['go'].setMinimum(0.); ui['go'].setValue(float(g['in_s']))      # 0: it is already there
         form.labelForField(ui['go']).setText('Comes in')
         form.labelForField(ui['go']).setToolTip('How long the hand takes to come in to its spot (0: it is already there).')
         form.labelForField(ui['back']).setText('Goes out')
-        form.labelForField(ui['back']).setToolTip('How long the hand takes to go out (Ends, below).')
+        form.labelForField(ui['back']).setToolTip('Ticked: it goes out, in this time (Ends, below). Not ticked: it '
+                                                  'does not go out (it stays at its spot to the end of its clip).')
         starts_at=QDoubleSpinBox(); starts_at.setRange(0,3600); starts_at.setDecimals(1); starts_at.setSingleStep(.1)
         starts_at.setSuffix(' s'); starts_at.setValue(float(item.get('start',0)))
         form.insertRow(0,help_label('Starts at','When the hand starts to come in.'),starts_at)
@@ -2207,15 +2212,13 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         def explain(*_):
             ui['start_note'].setText('It comes in from below the page, under its spot.' if ui['starts'].currentData() is None
                                      else 'It comes in from where you put the green dot (Edit path of Comes in).')
-            ui['end_note'].setText({None:'It goes out below the page.',
-                                    'free':'It goes to where you put the red dot (Edit path of Goes out).',
-                                    'stay':'It does not go out: it stays at its spot to the end of its clip (a clip right '
-                                           'after it carries on from there).'}.get(ui['ends'].currentData(),''))
-            out=ui['ends'].currentData()!='stay'
-            for w_ in (ui['back'],ui['how_out'],ui['bend_out'],ui['out_path']): w_.setEnabled(out)
+            if ui['out_on'].isChecked():
+                ui['end_note'].setText({None:'It goes out below the page.',
+                                        'free':'It goes to where you put the red dot (Edit path of Goes out).'}
+                                       .get(ui['ends'].currentData(),''))
             for w_ in (ui['how_in'],ui['bend_in']): w_.setEnabled(ui['go'].value()>0)
         ui['starts'].currentIndexChanged.connect(explain); ui['ends'].currentIndexChanged.connect(explain)
-        ui['go'].valueChanged.connect(explain); explain()
+        ui['go'].valueChanged.connect(explain); ui['out_on'].toggled.connect(explain); explain()
         # the hand itself, beside the ways
         side=QFormLayout(); ui['columns'].addLayout(side,1)
         other=QPushButton('Another photo…'); other.setToolTip('A photo of your hand (a plain white background is taken out).')
@@ -7989,7 +7992,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         how_in, how_out, bend_in, bend_out, paths ({'in': keys, 'out': keys}); edit_path(which,
         style, bend, keys) -> keys / None / False. Returns the dialog, its form and the fields
         (the caller adds its own rows and the OK / Cancel buttons)."""
-        from PySide6.QtWidgets import QDialog, QFormLayout, QDoubleSpinBox, QComboBox, QPushButton, QLabel
+        from PySide6.QtWidgets import QDialog, QFormLayout, QDoubleSpinBox, QComboBox, QPushButton, QLabel, QCheckBox
         from frame_render import GLIDE_STYLES, GLIDE_BENDS
         dialog=QDialog(self); dialog.setWindowTitle(title)
         dialog.setMinimumWidth(760)              # the same size, whichever hand it is
@@ -8038,7 +8041,8 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             button.setToolTip('Drag keyframes on the video to give this way its own path (the chosen way '
                               'gives the first keyframes and its speed).')
             return button
-        form.addRow(help_label('Path','Your own path for this way, with keyframes.'),path_button('in'))
+        in_path=path_button('in')
+        form.addRow(help_label('Path','Your own path for this way, with keyframes.'),in_path)
         # exp.44 (the user: where it starts and where it ends are their own choices): Starts
         starts=QComboBox()
         for label,data in values.get('starts') or (('Where the hand is (from its last spot)',None),
@@ -8050,7 +8054,14 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
                           'green dot); the hand waits there before, so it never jumps.')
         form.addRow(help_label('Starts','Where this way starts: where the hand is, or where you put it.'),starts)
         # exp.65 (menu audit: it said "its corner" whatever Ends said): where it goes is Ends
-        form.addRow(help_label('Back','How long the way back takes after drawing (where it ends: Ends, below).'),back)
+        # the owner: going out is a choice (click it or not), the same in every Hand window
+        out_on=None
+        if 'out' in values:
+            out_on=QCheckBox('Back'); out_on.setChecked(values.get('out') is not False)
+            out_on.setToolTip('Ticked: the hand goes back (or out) at the end. Not ticked: it stays where it is.')
+            form.addRow(out_on,back)
+        else:
+            form.addRow(help_label('Back','How long the way back takes after drawing (where it ends: Ends, below).'),back)
         form.addRow(help_label('How ',tip),how_out)
         form.addRow(help_label('Turn ',tip),bend_out)
         out_path=path_button('out')
@@ -8069,13 +8080,21 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
                         'red dot); the hand stays there and the next hand starts there. Leaves below (stickers): out '
                         'of the picture, as it came in.')
         form.addRow(help_label('Ends','Where the way back ends.'),ends)
+        if out_on is not None:
+            def out_switched(*_):
+                for w_ in (back,how_out,bend_out,out_path,ends): w_.setEnabled(out_on.isChecked())
+            out_on.toggled.connect(out_switched); out_switched()
         # exp.69 (the user: add the little explanations): what the chosen Starts / Ends will do
         start_note=QLabel(); start_note.setWordWrap(True); start_note.setObjectName('panelHint')
         end_note=QLabel(); end_note.setWordWrap(True); end_note.setObjectName('panelHint')
         def explain(*_):
             start_note.setText(START_NOTES.get(starts.currentData(),''))
-            end_note.setText(END_NOTES.get(ends.currentData(),''))
+            if out_on is not None and not out_on.isChecked():
+                end_note.setText(values.get('stay_note') or END_NOTES['link'])
+            else:
+                end_note.setText(END_NOTES.get(ends.currentData(),''))
         starts.currentIndexChanged.connect(explain); ends.currentIndexChanged.connect(explain); explain()
+        if out_on is not None: out_on.toggled.connect(explain)
         row=form.getWidgetPosition(starts)[0]
         form.insertRow(row+1,'',start_note)
         form.addRow('',end_note)
@@ -8087,7 +8106,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         self._free_end_pending=None; self._start_pending=None
         return dict(dialog=dialog,form=form,go=go,back=back,how_in=how_in,how_out=how_out,
                     bend_in=bend_in,bend_out=bend_out,paths=paths,out_path=out_path,starts=starts,ends=ends,
-                    start_note=start_note,end_note=end_note,outer=outer,columns=columns)
+                    start_note=start_note,end_note=end_note,outer=outer,columns=columns,out_on=out_on,in_path=in_path)
 
     def edit_hand_glide(self,k):
         """exp.163 (the user): click an element's bar on the Hand row: how long the hand takes to
@@ -8111,11 +8130,12 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
                                       bend_in=stored[4] if len(stored)>4 else 'Auto',
                                       bend_out=stored[5] if len(stored)>5 else 'Auto',paths=paths,
                                       start=self.scenes[k].get('hand_begin'),
-                                      end='link' if self.scenes[k].get('hand_link') else self.scenes[k].get('hand_flow'),
+                                      end=self.scenes[k].get('hand_flow'),
+                                      # the owner: going back is a tick box in every Hand window (not
+                                      # ticked = it stays where it finished; was the Ends choice)
+                                      out=not self.scenes[k].get('hand_link'),
                                       ends=((BACK_TO_CORNER,None),('Through the corner, without stopping','exact'),
                                             ('Near the corner, without stopping','near'),
-                                            # exp.65 (menu audit: two controls for one question): was a checkbox
-                                            ('Stays where it finished (no way back; the next drawing\'s hand starts there)','link'),
                                             ('Free ending: where you put it (Edit path: drag the red dot)','free'))),
                                  lambda which,style,bend,keys: self.edit_glide_path(k,which,style,bend,keys))
         dialog,form=ui['dialog'],ui['form']
@@ -8125,10 +8145,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         # next element's hand starts from where this one finished, in one movement.
         # exp.65 (menu audit): that is the Ends choice "Stays where it finished" (was a checkbox)
         flow=ui['ends']; starts=ui['starts']        # exp.44: Starts / Ends rows of the shared window
-        def linked(*_):
-            on=flow.currentData()=='link'
-            back.setEnabled(not on); how_out.setEnabled(not on); bend_out.setEnabled(not on); out_path.setEnabled(not on)
-        flow.currentIndexChanged.connect(linked); linked()
+        out_on=ui['out_on']                         # not ticked: it stays where it finished (linked)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject)
         form.addRow(buttons)
@@ -8146,7 +8163,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
                                  bend_in.currentText(),bend_out.currentText())
         if paths: self.scenes[k]['glide_path']=paths
         else: self.scenes[k].pop('glide_path',None)
-        linked_now=flow.currentData()=='link'
+        linked_now=not out_on.isChecked()
         if flow.currentData() and not linked_now: self.scenes[k]['hand_flow']=flow.currentData()
         else: self.scenes[k].pop('hand_flow',None)
         if linked_now: self.scenes[k]['hand_link']=self.scenes[k].get('hand_link') or True
@@ -8432,11 +8449,14 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             back=clip.get('back',True) is not False
             b=view['home'] if back else pts[-1]
             keys=[frame_render.to_keyframe(a,b,q) for q in (pts if back else pts[:-1])]
+            if clip.get('ways'):                       # the owner: its way there (Goes there)
+                b=pts[0]; keys=[tuple(q) for q in clip['ways'].get('path_in') or ()] or                     frame_render.preset_keyframes(a,b,clip['ways'].get('how_in') or 'Smooth',
+                                                  (view['size'][0]/2.,view['size'][1]/2.),clip['ways'].get('bend_in') or 'Auto')
             start=float(clip['start'])
             rows.append(dict(kind='motion',who='Writing hand',cid=clip['id'],own=('motion',clip['id']),locked=True,
                              image=view['image'],a=a,b=b,size=view['size'],style=clip.get('how') or 'Smooth',
                              hand=(view['options']['hand'],view['anchor'],view['rect'].width()),
-                             keys=keys,preset=keys,times=(start,start+float(clip['duration'])),
+                             keys=keys,preset=keys,times=(start,start+(float(clip.get('in_s',1.2)) if clip.get('ways') else float(clip['duration']))),
                              note='A Hand motion: shape it in its own window (Edit this one…).'))
         picture=next((r['hand'] for r in rows if r['kind']=='element' and r.get('hand')),None)
         for r in rows:
@@ -8673,48 +8693,151 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         return dict(image=image,home=home,begin=begin,place=place,options=options,rect=rect,
                     anchor=(float(ax),float(ay)),size=(W,H),to_frame=to_frame,to_page=to_page)
 
+    def motion_ways(self,clip,view):
+        """The owner (one design for the three Hand windows): a Hand motion as its ways: dict(in_s,
+        out_s, out, how_in, how_out, bend_in, bend_out, path_in, path_out, end, dest, to (screen
+        points of where it goes and of its free ending)). An older clip (through its points) is
+        read as: it goes there through its points (and back in the second half if it went back)."""
+        import camera_clips, frame_render
+        to_frame=view['to_frame']
+        a0=view['begin'] if view['begin'] is not None else view['home']
+        pts=[to_frame(q) for q in clip.get('path') or camera_clips.MOVE_PATH]
+        length=max(.4,float(clip['duration']))
+        w=dict(clip.get('ways') or {})
+        if w:
+            out=w.get('out',True) is not False
+            return dict(in_s=float(clip.get('in_s',1.2)),out_s=float(clip.get('out_s',1.2)),out=out,
+                        how_in=w.get('how_in') or 'Smooth',how_out=w.get('how_out') or 'Smooth',
+                        bend_in=w.get('bend_in') or 'Auto',bend_out=w.get('bend_out') or 'Auto',
+                        path_in=w.get('path_in'),path_out=w.get('path_out'),end=w.get('end'),
+                        dest=pts[0],to=pts[1] if len(pts)>1 else None)
+        back=clip.get('back',True) is not False
+        dest=pts[-1]
+        keys=[list(frame_render.to_keyframe(a0,dest,q)) for q in pts[:-1]] or None
+        return dict(in_s=round(length/2. if back else length,2),out_s=round(length/2. if back else .8,2),out=back,
+                    how_in=clip.get('how') or 'Smooth',how_out=clip.get('how') or 'Smooth',bend_in='Auto',bend_out='Auto',
+                    path_in=keys,path_out=None,end=None,dest=dest,to=None)
+
     def edit_hand_motion(self,cid):
-        """exp.224: double-click a Hand motion: when, how long, how, and where it goes."""
-        from PySide6.QtWidgets import QDialog
-        import camera_clips
-        from glide_path_dialog import HandMotionDialog
+        """exp.224: double-click a Hand motion. The owner (the three Hand windows the same): the
+        Hand way in and back window: Starts at; Goes there (its time, way, Turn, Edit path: where
+        it goes is the red dot, Starts); Stays; Goes back (a tick box; its time, way, Turn, Edit
+        path, Ends: back where it started / free ending); When it ends."""
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QDoubleSpinBox, QComboBox
+        import camera_clips, frame_render
+        from glide_path_dialog import GlidePathDialog, fit_to_screen
         clip=self.find_camera(cid)
         if clip is None: return
-        start,length=float(clip['start']),float(clip['duration'])
+        start=float(clip['start'])
         view=self.hand_motion_view(clip)
         if isinstance(view,str):
             self.status.setText('Hand motion: '+view); return
         image,home,begin,options,rect=view['image'],view['home'],view['begin'],view['options'],view['rect']
         ax,ay=view['anchor']; to_frame,to_page=view['to_frame'],view['to_page']
+        W,H=view['size']
         # exp.49 (the user: why is the green dot there?): what put the hand there, and Starts
         dots={free:self.green_of(start-1e-4,False,free,('none',None)) for free in (False,True)}
-        dialog=HandMotionDialog(self,image,home,[to_frame(q) for q in clip.get('path') or camera_clips.MOVE_PATH],
-                                (options['hand'],(float(ax),float(ay)),rect.width()),start,length,
-                                clip.get('how') or 'Smooth',('Smooth','Steady','Quick start','Slow start','Overshoot'),
-                                [to_frame(q) for q in camera_clips.MOVE_PATH],begin=begin,
-                                back=clip.get('back',True) is not False,line=clip.get('line'),
-                                dots={free:(d[2],d[3]) for free,d in dots.items()},
-                                free_begin=clip.get('hand_begin')=='free',ends=clip.get('ends'))
-        if dialog.exec()!=QDialog.DialogCode.Accepted: return
-        free=dialog.starts.currentData()=='free'
         a0=begin if begin is not None else home
-        dot=dots[free]
-        if dot[2] and tuple(dialog.canvas.a)!=tuple(a0):
-            snap=dict(size=view['size'],place=view['place'])
-            moved=self.start_move(snap,dot[0],dot[1],dialog.canvas.a)
-        else:
-            moved=None
-        if dialog.deleted:
+        w=self.motion_ways(clip,view)
+        spots=dict(a=a0,dest=w['dest'],to=w['to'])
+        ui=None
+        def edit_path(which,style,bend,keys):
+            free_start=ui['starts'].currentData()=='free'
+            free_end=ui['ends'].currentData()=='free'
+            if which=='in':
+                a,b=spots['a'],spots['dest']
+            else:
+                a,b=spots['dest'],(spots['to'] or spots['a']) if free_end else spots['a']
+            dialog=GlidePathDialog(self,image,a,b,keys,frame_render.preset_keyframes(a,b,style,(W/2.,H/2.),bend),style,
+                                   'Hand motion path: '+('goes there (drag the red dot to where it goes)' if which=='in'
+                                                         else 'goes back'))
+            dialog.canvas.hand=(options['hand'],(float(ax),float(ay)),rect.width())
+            dialog.canvas.movable_start=which=='in' and free_start and bool(dots[True][2])
+            dialog.canvas.movable_end=which=='in' or free_end
+            if dialog.exec()!=QDialog.DialogCode.Accepted: return False
+            if which=='in':
+                spots['dest']=tuple(dialog.canvas.b)
+                if dialog.canvas.movable_start: spots['a']=tuple(dialog.canvas.a)
+            elif free_end:
+                spots['to']=tuple(dialog.canvas.b)
+            return dialog.keyframes()
+        ui=self.hand_ways_dialog('Hand motion',dict(
+            go=max(.1,w['in_s']),back=max(.1,w['out_s']),how_in=w['how_in'],how_out=w['how_out'],
+            bend_in=w['bend_in'],bend_out=w['bend_out'],
+            paths={k:v for k,v in (('in',w['path_in']),('out',w['path_out'])) if v},
+            start=clip.get('hand_begin'),end=w['end'],out=w['out'],
+            ends=(('Back to where it started (the green dot)',None),
+                  ('Free ending: where you put it (Edit path of Goes back: drag the red dot)','free')),
+            stay_note='It does not go back: it stays where it went (the next hand starts from there).'),edit_path)
+        dialog,form=ui['dialog'],ui['form']
+        form.labelForField(ui['go']).setText('Goes there')
+        form.labelForField(ui['go']).setToolTip('How long the hand takes to go to where you send it (Edit path: the red dot).')
+        form.labelForField(ui['out_path']).setToolTip('Your own path for the way back, with keyframes.')
+        ui['out_on'].setText('Goes back')
+        ui['out_on'].setToolTip('Ticked: it goes back at the end (Ends, below). Not ticked: it stays where it went.')
+        form.labelForField(ui['in_path']).setToolTip('Where it goes (drag the red dot) and its path there, with keyframes.')
+        for box,v in ((ui['go'],w['in_s']),(ui['back'],w['out_s'])):
+            box.setMaximum(600.); box.setValue(max(.1,v))          # a Hand motion can be long
+        starts_at=QDoubleSpinBox(); starts_at.setRange(0,3600); starts_at.setDecimals(1); starts_at.setSingleStep(.1)
+        starts_at.setSuffix(' s'); starts_at.setValue(start)
+        form.insertRow(0,help_label('Starts at','When the hand starts to go.'),starts_at)
+        stays=QDoubleSpinBox(); stays.setRange(0,600); stays.setDecimals(1); stays.setSingleStep(.1); stays.setSuffix(' s')
+        stays.setValue(max(0.,float(clip['duration'])-w['in_s']-(w['out_s'] if w['out'] else 0.)))
+        row=form.getWidgetPosition(ui['start_note'])[0]
+        form.insertRow(row+1,help_label('Stays','How long it stays there before it goes back (or to the end of the clip).'),stays)
+        # SPEC-001 (the owner: automatic, but I can always change it by hand)
+        ends_box=QComboBox()
+        for key,label in camera_clips.ENDS: ends_box.addItem(label,key)
+        ends_box.setCurrentIndex(max(0,ends_box.findData(clip.get('ends') or 'auto')))
+        ends_box.setToolTip('Auto: ends off the page -> stays out of what the camera shows; ends on the page -> stays on '
+                            'its spot of the page. Only when it does not go back to where it started.')
+        form.addRow(help_label('When it ends','Where a hand that stays is kept when the camera moves.'),ends_box)
+        def explain(*_):
+            note=dots[ui['starts'].currentData()=='free'][3]
+            if note: ui['start_note'].setText(note)
+            if ui['out_on'].isChecked():
+                ui['end_note'].setText({None:'It goes back to where it started (the green dot).',
+                                        'free':'It goes back to where you put the red dot (Edit path of Goes back); '
+                                               'the next hand starts there.'}.get(ui['ends'].currentData(),''))
+            ends_box.setEnabled(not ui['out_on'].isChecked() or ui['ends'].currentData()=='free')
+        ui['starts'].currentIndexChanged.connect(explain); ui['ends'].currentIndexChanged.connect(explain)
+        ui['out_on'].toggled.connect(explain); explain()
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
+        delete=buttons.addButton('Delete',QDialogButtonBox.ButtonRole.DestructiveRole)
+        deleted={'yes':False}
+        delete.clicked.connect(lambda: (deleted.__setitem__('yes',True),dialog.accept()))
+        buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        QTimer.singleShot(0,lambda: fit_to_screen(dialog))      # fits the screen, can be resized
+        try:
+            accepted=dialog.exec()==QDialog.DialogCode.Accepted
+        finally:
+            self._free_ending_chosen=False; self._free_begin_chosen=False
+        if not accepted: return
+        if deleted['yes']:
             return self.camera_clip_action(cid,'delete')
+        free=ui['starts'].currentData()=='free'
+        dot=dots[free]
+        moved=None
+        if dot[2] and tuple(spots['a'])!=tuple(a0):
+            moved=self.start_move(dict(size=view['size'],place=view['place']),dot[0],dot[1],spots['a'])
         self.record_structure('hand motion')
-        clip['start']=round(dialog.start.value(),2); clip['duration']=round(dialog.length.value(),2)
-        clip['how']=dialog.how.currentText()
-        if dialog.shape.currentData(): clip['line']=dialog.shape.currentData()      # exp.46
-        else: clip.pop('line',None)
-        clip['path']=[to_page(q) for q in dialog.canvas.keys]
-        clip['back']=dialog.end.currentIndex()==1          # exp.231
-        if dialog.ends.currentData()=='auto': clip.pop('ends',None)     # SPEC-001
-        else: clip['ends']=dialog.ends.currentData()
+        out=ui['out_on'].isChecked(); end=ui['ends'].currentData()
+        go,back=round(ui['go'].value(),2),round(ui['back'].value(),2)
+        clip['start']=round(starts_at.value(),2)
+        clip['in_s'],clip['out_s']=go,back
+        clip['duration']=round(max(.4,go+stays.value()+(back if out else 0.)),2)
+        clip['how']=ui['how_in'].currentText(); clip.pop('line',None)
+        paths=ui['paths']
+        clip['ways']={k:v for k,v in dict(out=out,how_in=ui['how_in'].currentText(),how_out=ui['how_out'].currentText(),
+                                          bend_in=ui['bend_in'].currentText(),bend_out=ui['bend_out'].currentText(),
+                                          path_in=paths.get('in'),path_out=paths.get('out'),end=end).items()
+                      if v is not None}
+        free_end=out and end=='free'
+        clip['path']=[to_page(spots['dest'])]+([to_page(spots['to'] or spots['a'])] if free_end else [])
+        clip['back']=out and not free_end                    # exp.231: back where it started
+        if ends_box.currentData()=='auto': clip.pop('ends',None)     # SPEC-001
+        else: clip['ends']=ends_box.currentData()
         if free: clip['hand_begin']='free'                   # exp.49
         else: clip.pop('hand_begin',None)
         self.apply_start_move(moved)

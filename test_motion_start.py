@@ -49,26 +49,35 @@ class Window(unittest.TestCase):
             w.cameras += [first, second]; w.refresh(); APP.processEvents()
             seen = {}
             real = QDialog.exec
+            # the owner (the three Hand windows the same): the Hand way window, Edit path of Goes there
+            captured = {}
+            real_ways = w.hand_ways_dialog
+
+            def ways(*a, **k):
+                ui = real_ways(*a, **k); captured.update(ui); return ui
+            w.hand_ways_dialog = ways
 
             def fake(d):
-                seen['note'] = d.note.text(); seen['ends'] = [d.end.itemText(i) for i in range(d.end.count())]
-                seen['movable'] = d.canvas.movable_start
-                d.starts.setCurrentIndex(1)                                   # Free beginning
-                seen['free_movable'] = d.canvas.movable_start
-                W, H = 960, round(960 * w.board_aspect())
-                # exp.50 (the user: the green dot did not drag): dragged with the mouse
-                from PySide6.QtCore import Qt
-                from PySide6.QtGui import QMouseEvent
-                c = d.canvas; c.resize(800, 500)
-                keys_before = list(c.keys)
+                if hasattr(d, 'canvas'):                                      # Edit path of Goes there
+                    W, H = 960, round(960 * w.board_aspect())
+                    # exp.50 (the user: the green dot did not drag): dragged with the mouse
+                    from PySide6.QtCore import Qt
+                    from PySide6.QtGui import QMouseEvent
+                    c = d.canvas; c.resize(800, 500)
+                    seen['free_movable'] = c.movable_start
 
-                def ev(kind, p, b):
-                    return QMouseEvent(kind, p, p, Qt.MouseButton.LeftButton, b, Qt.KeyboardModifier.NoModifier)
-                c.mousePressEvent(ev(QMouseEvent.Type.MouseButtonPress, c.to_widget(c.a), Qt.MouseButton.LeftButton))
-                target = c.to_widget((.7 * W, .2 * H))
-                c.mouseMoveEvent(ev(QMouseEvent.Type.MouseMove, target, Qt.MouseButton.LeftButton))
-                c.mouseReleaseEvent(ev(QMouseEvent.Type.MouseButtonRelease, target, Qt.MouseButton.NoButton))
-                seen['keys_kept'] = list(c.keys) == keys_before
+                    def ev(kind, p, b):
+                        return QMouseEvent(kind, p, p, Qt.MouseButton.LeftButton, b, Qt.KeyboardModifier.NoModifier)
+                    c.mousePressEvent(ev(QMouseEvent.Type.MouseButtonPress, c.to_widget(c.a), Qt.MouseButton.LeftButton))
+                    target = c.to_widget((.7 * W, .2 * H))
+                    c.mouseMoveEvent(ev(QMouseEvent.Type.MouseMove, target, Qt.MouseButton.LeftButton))
+                    c.mouseReleaseEvent(ev(QMouseEvent.Type.MouseButtonRelease, target, Qt.MouseButton.NoButton))
+                    return QDialog.DialogCode.Accepted
+                ui = captured
+                seen['note'] = ui['start_note'].text()
+                seen['ends'] = [ui['ends'].itemText(i) for i in range(ui['ends'].count())]
+                ui['starts'].setCurrentIndex(1)                               # Free beginning
+                ui['in_path'].click()
                 return QDialog.DialogCode.Accepted
             QDialog.exec = fake
             try:
@@ -76,11 +85,11 @@ class Window(unittest.TestCase):
             finally:
                 QDialog.exec = real
             self.assertIn('Hand motion left the hand', seen['note'])
-            self.assertIn('Goes back to where it started', seen['ends'])
+            self.assertIn('Back to where it started (the green dot)', seen['ends'])
             self.assertTrue(seen['free_movable'])
-            self.assertTrue(seen['keys_kept'])                                # its points stay put
             self.assertAlmostEqual(first['path'][-1][0], .7, delta=.01)       # the spot it came from moved
             self.assertAlmostEqual(first['path'][-1][1], .2, delta=.01)
+            self.assertTrue(second.get('ways'))                               # now in its ways
             self.assertEqual(second.get('hand_begin'), 'free')
         finally:
             w.close()

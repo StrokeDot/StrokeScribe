@@ -306,12 +306,31 @@ def parked_glide(clip, hands=()):
     return None
 
 
+WAY_KEYS = ('how_in', 'how_out', 'bend_in', 'bend_out', 'path_in', 'path_out', 'end')
+
+
+def ways_data(clip):
+    """The owner (one design for every Hand window): a Hand motion's own ways as plain data, or
+    None (an older clip: through its points, as before). clip['ways']: out (goes back or not),
+    how / bend / path (keyframes) of its way there and back, end (None: back where it started,
+    'free': to path[1]); in_s / out_s are the clip's own; path[0] is where it goes."""
+    w = clip.get('ways')
+    if not w:
+        return None
+
+    def plain(v):
+        return tuple(tuple(q) for q in v) if isinstance(v, (list, tuple)) else v
+    return ((('in_s', float(clip.get('in_s', IN_SECONDS))), ('out_s', float(clip.get('out_s', OUT_SECONDS))),
+             ('out', w.get('out', True) is not False)) + tuple((k, plain(w.get(k))) for k in WAY_KEYS))
+
+
 def hand_moves(clips, hands=()):
     """exp.224: the Hand motion clips as plain data for the render options."""
     return tuple(dict(start=float(c['start']), duration=float(c['duration']), how=c.get('how') or 'Smooth',
                       path=tuple(tuple(p) for p in c.get('path') or MOVE_PATH), back=c.get('back', True) is not False,
                       until=parked_until(c, hands), line=c.get('line'), screen=c.get('screen'),   # exp.46/51
-                      glide=parked_glide(c, hands), out=out_side(c))                             # exp.64, SPEC-001
+                      glide=parked_glide(c, hands), out=out_side(c),                             # exp.64, SPEC-001
+                      ways=dict(ways_data(c)) if c.get('ways') else None)                       # the owner
                  for c in clips or () if c.get('kind') == MOVE and not c.get('off'))
 
 
@@ -322,7 +341,8 @@ def hand_signature(clips, hands=()):
                   c.get('side') or 'Right', c.get('kind', HAND))
                  + ((c.get('how') or 'Smooth', tuple(tuple(p) for p in c.get('path') or MOVE_PATH),
                      c.get('back', True) is not False, bool(c.get('off')), parked_until(c, hands),
-                     c.get('line'), c.get('screen'), parked_glide(c, hands), out_side(c))  # exp.46/51/64, SPEC-001
+                     c.get('line'), c.get('screen'), parked_glide(c, hands), out_side(c),  # exp.46/51/64, SPEC-001
+                     ways_data(c))                                                           # the owner
                     if c.get('kind') == MOVE else ()) for c in hand_clips(clips))
 
 
