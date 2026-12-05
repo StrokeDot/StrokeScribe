@@ -80,10 +80,18 @@ Date: 2026-12-04 · Written by: HENRY II · Previous: HANDOFF-006
    writing in Documents (Defender event 1123). Owner allows the app in Windows Security. `projects.save`
    now says plainly when Windows refuses a folder (`blocked_text`) or the folder is missing.
    Test: test_save_blocked (new, 3). Commit 87031ff.
+8. Owner: "during transition camera, if the last reference point the hand is not there, it shouldn't
+   show in the transition; if the hand appears, the hand stays where it is while the camera is moving".
+   Case: Hand motion 31-34 s takes the hand past the page's right edge while the camera move to element
+   3 (33.12-34.32) pans right; the page slid left and brought the hand in. Fix: `frame_render.
+   hidden_by_camera_move` (options `_camera_move` = begins, ends, page place when it begins), set in
+   `app.rest_hand_info` and the export (`scenes.py`). Only the waiting hand and only element-to-element
+   camera moves (lay.moves); Zoom clips untouched. A hand seen at the start stays on its page spot (as
+   before). Test: test_hand_camera_move (new, 3). Commit 08c043a.
 
 ## Current state
 NOT PUSHED: 7210a6a, 034e937, 4981f71, 9e33c4a, 38db3be, b6ab38d, a2c23d6, 11b9574, 71d6e65,
-7b0d2c6, 3d10b78, ccbd572, 4549bd6, 5847c7f, fdc61a3, 87031ff.
+7b0d2c6, 3d10b78, ccbd572, 4549bd6, 5847c7f, fdc61a3, 87031ff, 8985c0c, 08c043a.
 - Installed in the app folder with a ready note. Not launched; owner tests.
 - Tests: test_rest_hand_moves 13 OK; 20 overlay/timeline/sticker/rest-hand/track modules OK
   (test_rest_hand updated: new clips are On top by default). Offscreen smoke of the window OK.
@@ -102,7 +110,7 @@ NOT PUSHED: 7210a6a, 034e937, 4981f71, 9e33c4a, 38db3be, b6ab38d, a2c23d6, 11b95
 
 ## Open problems
 - When shipping: add test_local_update, test_hand_out_of_camera, test_engine_move,
-  test_rest_hand_moves, test_hand_ways_same, test_save_blocked to the two workflow test chains (2 places each).
+  test_rest_hand_moves, test_hand_ways_same, test_save_blocked, test_hand_camera_move to the two workflow test chains (2 places each).
 - Pre-existing: locked strokescribe.log error in tearDown of test_project_lifecycle / test_setup.
 
 ## Next steps (in order)
