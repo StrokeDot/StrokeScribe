@@ -105,6 +105,8 @@ Date: 2026-12-04 · Written by: HENRY II · Previous: HANDOFF-006
    ComfyUI's venv untouched). trust_remote_code files read: no network/shell in eval_mode path.
    `run_test.py` (offline). Results: 14-138 s/picture, peak 13.6 GB GPU (Wan2GP must be closed);
    named parts in back-to-front groups (headband, sun-rays...); loses small parts (door, mic boom).
+   Owner's 3 detailed pictures (brain, watercolour portrait, sepia drawing): 4-20 min each, folds /
+   beard / a head lost, stray lines, 1 broken SVG (duplicate attribute). Not fit for detailed art.
 
 ## Current state
 NOT PUSHED: 7210a6a, 034e937, 4981f71, 9e33c4a, 38db3be, b6ab38d, a2c23d6, 11b9574, 71d6e65,
