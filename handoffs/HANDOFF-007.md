@@ -100,6 +100,11 @@ Date: 2026-12-04 · Written by: HENRY II · Previous: HANDOFF-006
    picking a shape again drops the path; all hand windows (not the Hand paths overview).
    `GlidePathDialog.last_moved`, `WayStyleBox.set_custom / on_preset` (stored text unchanged),
    `hand_ways_dialog.sync_custom`. Tests: 2 new in test_hand_ways_same.
+11. Trial only, no app code: Unlimited-SVG (baidu, MIT, 3B, picture → layered SVG) in
+   `D:\AI Engines\StrokeScribe-AI\unlimited-svg` (own venv: torch 2.6 cu124, transformers 4.46.3;
+   ComfyUI's venv untouched). trust_remote_code files read: no network/shell in eval_mode path.
+   `run_test.py` (offline). Results: 14-138 s/picture, peak 13.6 GB GPU (Wan2GP must be closed);
+   named parts in back-to-front groups (headband, sun-rays...); loses small parts (door, mic boom).
 
 ## Current state
 NOT PUSHED: 7210a6a, 034e937, 4981f71, 9e33c4a, 38db3be, b6ab38d, a2c23d6, 11b9574, 71d6e65,
