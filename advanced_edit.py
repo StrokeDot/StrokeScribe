@@ -141,6 +141,7 @@ class AdvancedEdit(QDialog):
             i = tabs.indexOf(page)
             if i >= 0 and tabs.isTabVisible(i):
                 tabs.setTabVisible(i, False); self.hidden_tabs.append(page)
+        self.home['bar_hidden'] = tabs.tabBar().isHidden()          # exp.72: put back as it was
         tabs.tabBar().show()
         self.home['elide'] = tabs.tabBar().elideMode()
         tabs.tabBar().setElideMode(Qt.TextElideMode.ElideNone)      # whole tab names here
@@ -205,6 +206,9 @@ class AdvancedEdit(QDialog):
             w.left_tabs.setCurrentIndex(self.home['left'])
         lay, index, current = self.home['tabs']
         tabs.tabBar().setElideMode(self.home.get('elide', Qt.TextElideMode.ElideRight))
+        # exp.72 (the user: after Edit… the Hand panel had a strip "Dr… Ha… Ex…"): the main
+        # window has no tab strip (the rail replaces it), so it is hidden again.
+        tabs.tabBar().setHidden(self.home.get('bar_hidden', True))
         tabs.setMaximumWidth(16777215)
         lay.insertWidget(index, tabs, 1)
         tabs.setCurrentIndex(current)

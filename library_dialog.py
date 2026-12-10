@@ -18,7 +18,12 @@ THUMB = 148
 
 def thumbnail(path):
     """Square thumbnail on a light checkerboard (transparency stays visible)."""
-    pix = QPixmap(THUMB, THUMB)
+    # exp.72 (the user: the hands in the library looked blurry): drawn at the screen's real
+    # pixels (Windows display scaling), not stretched up from 148 px.
+    from PySide6.QtGui import QGuiApplication
+    dpr = max(1., QGuiApplication.primaryScreen().devicePixelRatio()) if QGuiApplication.primaryScreen() else 1.
+    pix = QPixmap(round(THUMB * dpr), round(THUMB * dpr))
+    pix.setDevicePixelRatio(dpr)
     pix.fill(QColor('#E9ECEF'))
     p = QPainter(pix)
     for y in range(0, THUMB, 12):
@@ -48,9 +53,11 @@ def thumbnail(path):
     else:
         image.load(str(path))
     if not image.isNull():
-        scaled = image.scaled(THUMB - 8, THUMB - 8, Qt.AspectRatioMode.KeepAspectRatio,
+        scaled = image.scaled(round((THUMB - 8) * dpr), round((THUMB - 8) * dpr), Qt.AspectRatioMode.KeepAspectRatio,
                               Qt.TransformationMode.SmoothTransformation)
-        p.drawImage((THUMB - scaled.width()) // 2, (THUMB - scaled.height()) // 2, scaled)
+        scaled.setDevicePixelRatio(dpr)
+        w, h = scaled.width() / dpr, scaled.height() / dpr
+        p.drawImage(QPointF((THUMB - w) / 2, (THUMB - h) / 2), scaled)
     p.end()
     return QIcon(pix)
 

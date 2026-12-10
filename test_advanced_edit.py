@@ -64,6 +64,7 @@ class AdvancedEditTests(unittest.TestCase):
         self.assertEqual(w.left_tabs.indexOf(w.text_scroll), 0)
         self.assertFalse(any(d.isVisible() for d in [w.inspector_tabs.window()] if d is not w))
         self.assertTrue(all(w.inspector_tabs.isTabVisible(i) for i in range(w.inspector_tabs.count())))
+        self.assertTrue(w.inspector_tabs.tabBar().isHidden())      # exp.72: no "Dr… Ha… Ex…" strip after
 
     def test_cancel_puts_the_element_back(self):
         w = self.w

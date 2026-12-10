@@ -92,16 +92,26 @@ class ArtworkWorkflow:
             from ui_icons import pixmap as icon_pixmap
             self.source_card_thumb.setPixmap(icon_pixmap('image','#A9A6B8',64))
         if imported:
-            # The scene strip's own thumbnail; no extra rendering here.
+            # exp.72 (the user: the small picture looked horrible): the element's own picture at
+            # full size, scaled down once; the strip's 192 px frame (picture tiny in it) only
+            # when there is none.
             thumb=None
-            if 0<=getattr(self,'scene_index',-1)<len(getattr(self,'scenes',[])):
+            r=getattr(self,'image_result',None)
+            if self.is_image_artwork() and r is not None and getattr(r,'image',None) is not None:
+                thumb=r.image
+            elif getattr(self,'final_image',None) is not None:
+                thumb=self.final_image
+            if (thumb is None or thumb.isNull()) and 0<=getattr(self,'scene_index',-1)<len(getattr(self,'scenes',[])):
                 thumb=self.scenes[self.scene_index].get('thumb')
             if thumb is not None and not thumb.isNull():
                 from PySide6.QtGui import QPixmap
                 from PySide6.QtCore import QSize
-                box=QSize(max(120,self.source_card_thumb.width()),self.source_card_thumb.height())
-                self.source_card_thumb.setPixmap(QPixmap.fromImage(thumb).scaled(
-                    box,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
+                ratio=self.source_card_thumb.devicePixelRatioF()        # sharp on scaled screens
+                box=QSize(max(120,self.source_card_thumb.width()),self.source_card_thumb.height())*ratio
+                pixmap=QPixmap.fromImage(thumb).scaled(
+                    box,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation)
+                pixmap.setDevicePixelRatio(ratio)
+                self.source_card_thumb.setPixmap(pixmap)
             else:
                 from ui_icons import pixmap as icon_pixmap
                 self.source_card_thumb.setPixmap(icon_pixmap('image','#A9A6B8',64))
