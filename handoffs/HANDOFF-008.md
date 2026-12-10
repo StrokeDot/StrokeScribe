@@ -20,8 +20,17 @@ Two fixes the owner reported with screenshots (new project, one element):
    (new, 3 tests); `test_scenes.py` and `test_fixes_52.py` updated (they expected Delete
    greyed out with one element). New module still to be added to the CI test chain.
 
+4. Commit 0f19127: `advanced_edit.py` give_back hides the Inspector tab strip again (it stayed
+   after any Edit… window: "Dr… Ha… Ex… Im… AI Ef…"); `artwork_workflow.py` Image card shows
+   the element's own picture (was the 192 px strip frame stretched); `library_dialog.py`
+   thumbnails drawn at the screen's real pixels (blurry under Windows scaling).
+5. UNFINISHED: hand repertoire (owner wants every hand row to choose from the Hands library
+   the same way, plus a set of hands by kind). Questions asked; waiting for answers and the
+   original PNG files. Library folder: C:\Users\Alejandro\Documents\StrokeScribe Library\Hands
+   (already has "Hand" and "Realistic Hand Holding Labeled Eraser").
+
 ## Current state
-- NOT PUSHED: see commit below (branch proto/1.0.1-exp72). Installed locally with
+- NOT PUSHED: 6d305f6, 0f19127 (branch proto/1.0.1-exp72). Installed locally with
   local_update.py, owner clicks Restart now.
 - 34 test modules that touch the strip / Preview box: see commit message for result.
 
