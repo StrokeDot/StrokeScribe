@@ -34,8 +34,12 @@ Two fixes the owner reported with screenshots (new project, one element):
      `pick_library_hand`) and My PNG… (kept in the library with that kind). Drawing keeps
      Built-in list; Painting keeps "Paints with"; Move-in: Built-in / Library… / My PNG…;
      Eraser and Resting: Library… / My PNG…. Test: test_hand_kinds.py.
-   - UNFINISHED: the owner's 5 new hand PNGs are not in the library yet: asked for their
-     folder (not found on this PC by name). Only in the owner's library, never in the repo.
+   - Done: the owner's 5 hands added to the Hands library (owner's PC only, not the repo),
+     from C:\Users\Alejandro\Desktop\Wedding Pictures\RDR2\Hands for thumbnail:
+     Drawing: "The Greater Story" pencil, "The Truth Project" pencil, red pen (pen tips
+     found automatically); Resting: "cowboy hand down0.png" (brown sleeve), "hand down 1.png"
+     (black suit). That folder has 27 more hands (cowboy hand 1–8, hand down 1.1–5, Hand 1–5)
+     not added: owner showed only these 5.
 6. Known failing tests that also fail BEFORE these changes (not caused here):
    test_library (one test: temp log file locked on cleanup), test_media.test_auto_timing_buttons
    (same lock), test_ui_control_regression geometry test ("font_select" hidden).
