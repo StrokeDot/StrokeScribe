@@ -4597,6 +4597,7 @@ def build_workspace(w, Canvas, BRAND_ICON):
     w.scene_transition_time.valueChanged.connect(lambda value: w.scene_transition_changed())
     trans.addRow('Move time',w.scene_transition_time)
     w.preview_scope=QComboBox();w.preview_scope.addItems(['This element','Whole video','Board'])
+    w.preview_scope.setCurrentIndex(1)   # exp.72: a new project starts on the whole video
     w.preview_scope.setItemData(0,'Only the element you are editing (its own parts on the timeline).',Qt.ItemDataRole.ToolTipRole)
     w.preview_scope.setItemData(1,'The whole video: every element one after the other, with the camera moves.',Qt.ItemDataRole.ToolTipRole)
     w.preview_scope.setItemData(2,'Board: all elements on one big page seen from above. Move them, make them '

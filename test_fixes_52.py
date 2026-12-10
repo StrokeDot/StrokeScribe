@@ -82,7 +82,7 @@ class WindowTests(unittest.TestCase):
         self.assertIsNotNone(w.scenes[0]['state'])
         w.delete_scene()                                   # and the next one
         self.assertEqual((len(w.scenes), w.scene_index), (1, 0))
-        self.assertFalse(w.scene_delete.isEnabled())
+        self.assertTrue(w.scene_delete.isEnabled())       # exp.72: the only element can be deleted too
         # Playing and autosave still work.
         w.slider.setValue(500)
         self.assertFalse(w.canvas.frame.isNull())

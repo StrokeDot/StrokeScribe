@@ -4600,6 +4600,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         self.scene_list.clear()
         if not self.drawing:
             self.scene_list.blockSignals(False)
+            if hasattr(self,'scene_delete'): self.scene_delete.setEnabled(False)   # nothing to delete
             return
         for k,scene in enumerate(self.scenes):
             if k==self.scene_index and self.drawing is not None and scene.get('thumb') is None:
@@ -4632,7 +4633,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         self.update_element_panels()          # the Source card shows the fresh thumbnail
         many=len(self.scenes)>1
         last=self.scene_index==len(self.scenes)-1
-        self.scene_delete.setEnabled(many)
+        self.scene_delete.setEnabled(True)       # exp.72: the only element can be deleted too
         self.scene_left.setEnabled(self.scene_index>0)
         self.scene_right.setEnabled(not last)
         scene=self.scenes[self.scene_index]
@@ -4649,8 +4650,10 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         self.scene_transition_time.setEnabled(scene['transition']=='Show everything' if last
                                               else scene['transition'] not in ('Cut','Same page'))
         self.preview_scope.setEnabled(many)
-        if not many and self.preview_scope.currentIndex():
-            self.preview_scope.blockSignals(True); self.preview_scope.setCurrentIndex(0); self.preview_scope.blockSignals(False)
+        # exp.72 (the user: the default must be the whole video, not This element): with one
+        # element the (disabled) Preview box says Whole video; it is the same picture.
+        if not many and self.preview_scope.currentIndex()!=1:
+            self.preview_scope.blockSignals(True); self.preview_scope.setCurrentIndex(1); self.preview_scope.blockSignals(False)
         self.export_all_scenes.setEnabled(many)
         self.export_all_scenes.setText(f'Export all {len(self.scenes)} elements as one video' if many
                                        else 'Export all scenes as one video')
@@ -4711,15 +4714,9 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
 
     def strip_plus_clicked(self):
         """The "+" after the last element in the strip: a new element after the last one."""
+        # exp.72 (the user: each click on "Add…" added another "Add…"): only give the selection
+        # back to the element being edited; the strip already has its one "Add…".
         self.scene_list.blockSignals(True)
-        # exp.110: a "+" after the last element: add the next element there.
-        plus=QListWidgetItem('Add…'); plus.setSizeHint(self.scene_list.gridSize()-QSize(6,4))
-        from ui_icons import icon as ui_icon
-        import theme
-        plus.setIcon(ui_icon('plus',theme.colors()['brand'],size=32))
-        plus.setToolTip('Add a new element at the playhead (or at the end)')
-        plus.setData(Qt.ItemDataRole.UserRole,'add')
-        self.scene_list.addItem(plus)
         self.scene_list.setCurrentRow(self.scene_index)
         self.scene_list.blockSignals(False)
         if not self.drawing or (self.builder and self.builder.isRunning()): return
@@ -5392,7 +5389,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         return True
 
     def delete_scene(self,ask=True):
-        if len(self.scenes)<2: return
+        if not self.drawing: return              # an empty project: nothing to delete
         name=f'element {self.scene_index+1} ({self.scene_label(self.scene_index)})'
         if ask:
             answer=QMessageBox.question(self,'Delete element',f'Delete {name}?')
@@ -5403,6 +5400,8 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             notify(self,f'Deleted {name}. Ctrl+Z brings it back.','warning',5)
         self.playing=False
         self.record_structure(f'delete element {self.scene_index+1}')
+        if len(self.scenes)<2:
+            self._empty_only_element(); return
         removed=self.scene_index
         import applog
         applog.info('Deleting scene %d of %d',removed+1,len(self.scenes))
@@ -5410,6 +5409,31 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         self._scene_cache={}; self._base_cache=OrderedDict()
         self._enter_scene(min(removed,len(self.scenes)-1))
         self.status.setText(f'Scene {removed+1} deleted.')
+
+    def _empty_only_element(self):
+        """exp.72 (the user: "if you can add, you can remove"; the only element could not be
+        deleted): deleting the last element leaves the project empty, like a New Project, but
+        its texts, sounds, camera clips and settings stay, and Ctrl+Z brings the element back."""
+        from engine import Drawing
+        from projects import drawing_to_dict
+        state=self.scene_state()
+        state.update(source='svg',drawing=drawing_to_dict(Drawing([],(0.,0.,100.,100.),[])),color_png=None)
+        state.pop('image',None); state.pop('artwork',None)
+        state['settings'].update(use_color=False,preserve_colors=True,image_animation='Draw, then Paint',
+                                 picture_x=0.,picture_y=0.,artwork_size=100.)
+        self.image_result=None; self.image_path=None; self.image_guide=None; self.svg_state=None
+        self.__dict__.pop('_memo',None)
+        self.scenes[0]=dict(self.scenes[0],state=state,name=None,thumb=None)
+        self._scene_cache={}; self._base_cache=OrderedDict()
+        from history import History
+        self.history=History()                    # the old element's own steps do not apply
+        self.scene_index=-1
+        self._enter_scene(0)
+        self.update_history_controls()
+        self.project_changes.mark_changed()
+        self.fill_scenes(); self.refresh()
+        self.status.setText('Element deleted (Ctrl+Z brings it back). Import artwork or click "Add element" '
+                            'to add a new one.')
 
     def move_scene(self,direction):
         k=self.scene_index; j=k+direction

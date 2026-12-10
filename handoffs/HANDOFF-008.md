@@ -1,0 +1,40 @@
+# HANDOFF-008
+Date: 2026-12-10 · Written by: HENRY II · Previous: HANDOFF-007
+
+## What I did (exact files)
+Two fixes the owner reported with screenshots (new project, one element):
+1. `app.py` `strip_plus_clicked`: every click on the strip's "Add…" chip appended ANOTHER
+   "Add…" chip (a leftover copy of the fill code, there since exp.110/#283). Now it only
+   gives the selection back to the edited element. The strip has exactly one "Add…".
+   The fake chips were never elements, so there was nothing to "remove"; they are gone.
+2. Preview box default is now "Whole video":
+   - `studio_workspace.py`: the box starts on index 1 (Whole video).
+   - `app.py` `fill_scenes`: with one element the (disabled) box is put on Whole video
+     instead of This element. `all_scenes()` / `board_mode()` still need >1 element, so
+     the one-element picture is unchanged; only the label changes.
+
+3. Delete now works on the ONLY element (owner: "I want to change it for another one").
+   `app.py` `delete_scene` + new `_empty_only_element`: the project becomes empty like a
+   New Project, but texts, sounds, camera clips and settings stay; Ctrl+Z brings it back.
+   Delete is greyed out only when there is no element. Test: `test_strip_add_delete.py`
+   (new, 3 tests); `test_scenes.py` and `test_fixes_52.py` updated (they expected Delete
+   greyed out with one element). New module still to be added to the CI test chain.
+
+## Current state
+- NOT PUSHED: see commit below (branch proto/1.0.1-exp72). Installed locally with
+  local_update.py, owner clicks Restart now.
+- 34 test modules that touch the strip / Preview box: see commit message for result.
+
+## Decisions and why
+- Kept "This element" available (with 2+ elements) — the owner only asked for the default.
+
+## Open problems
+- Not checked by me in the window (owner tests looks/clicks).
+
+## Next steps (in order)
+1. Owner tests: new project → Preview says Whole video; click "Add…" several times → no
+   extra chips.
+2. On OK: push branch, PR into the dev branch.
+
+## Key files
+app.py (strip_plus_clicked, fill_scenes), studio_workspace.py (preview_scope).

@@ -122,7 +122,7 @@ class SceneWindowTests(unittest.TestCase):
             QMessageBox.question = original
         self.assertEqual(len(other.scenes), 1)
         self.assertEqual(len(other.drawing.strokes), headset)
-        self.assertFalse(other.scene_delete.isEnabled())
+        self.assertTrue(other.scene_delete.isEnabled())       # exp.72: the only element can be deleted too
 
     def test_preview_all_scenes(self):
         w = self.two_scenes()
