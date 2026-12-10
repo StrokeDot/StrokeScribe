@@ -494,6 +494,12 @@ class PreviewSound:
             self.player.stop()
 
 
+def _log_export_error(exc):
+    """exp.72: a stopped export writes its full details to the log (the message alone did
+    not say where it broke). Straight to the log file: this runs off the UI thread."""
+    import applog, traceback
+    applog.log.error('Export stopped\n%s', ''.join(traceback.format_exception(exc)).rstrip())
+
 class Exporter(QThread):
     progress=Signal(int,int); done=Signal(str); failed=Signal(str)
     def __init__(self,drawing,folder,options,mov,webm=False,webm_quality=28,keep_png=True,
@@ -511,7 +517,7 @@ class Exporter(QThread):
                 self.keep_png,self.mp4,self.mp4_background,self.sound_volume,
                 progress=self.progress.emit,interrupted=self.isInterruptionRequested,background=self.background,
                 background_pieces=self.background_pieces))
-        except Exception as e: self.failed.emit(str(e))
+        except Exception as e: _log_export_error(e); self.failed.emit(str(e))
 
 class PlanWorker(QThread):
     """Plans a brush route in the background (brush width / spacing changes)."""
@@ -538,7 +544,7 @@ class SceneExporter(QThread):
             self.done.emit(export_scenes(self.scene_list,self.folder,self.settings,self.hand,
                                          progress=self.progress.emit,interrupted=self.isInterruptionRequested,
                                          titles=self.titles,cameras=self.cameras,span=self.span))
-        except Exception as e: self.failed.emit(str(e))
+        except Exception as e: _log_export_error(e); self.failed.emit(str(e))
 
 class FontInstaller(QThread):
     complete=Signal(object); update=Signal(str)
