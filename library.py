@@ -171,6 +171,34 @@ class Library:
         self._write(item.category, index)
         item.kind = kind
 
+    def mirror(self, item):
+        """exp.72 (the user: every hand can be mirrored to make left and right hands): a
+        left-right mirrored copy of a hand, next to it, with the same kind and its pen tip
+        moved to match. The original stays. Asking again returns the copy already made."""
+        if item.category != 'hands':
+            raise ValueError('Only hands can be mirrored.')
+        from PIL import Image, ImageOps
+        index = self._read('hands')
+        for file, info in index.items():
+            if info.get('mirror_of') == item.file and (self.folder('hands') / file).is_file():
+                return next(i for i in self.items('hands') if i.file == file)
+        folder = self.folder('hands')
+        stem = Path(item.file).stem
+        target = folder / f'{stem} (mirrored).png'
+        n = 2
+        while target.exists():
+            target = folder / f'{stem} (mirrored {n}).png'
+            n += 1
+        with Image.open(item.path) as image:
+            ImageOps.mirror(image.convert('RGBA')).save(target)
+        index[target.name] = {'name': f'{item.name} (mirrored)', 'added': time.time(),
+                              'original': str(item.path), 'mirror_of': item.file,
+                              'kind': item.kind or guess_hand_kind(item.name)}
+        if item.tip:
+            index[target.name]['tip'] = [1. - float(item.tip[0]), float(item.tip[1])]
+        self._write('hands', index)
+        return next(i for i in self.items('hands') if i.file == target.name)
+
     def _add(self, category, source, name=None, tip=None):
         """Copy a file into the library (a file already in it is returned as is)."""
         source = Path(source)

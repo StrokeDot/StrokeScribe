@@ -40,7 +40,12 @@ Two fixes the owner reported with screenshots (new project, one element):
      found automatically); Resting: "cowboy hand down0.png" (brown sleeve), "hand down 1.png"
      (black suit). That folder has 27 more hands (cowboy hand 1–8, hand down 1.1–5, Hand 1–5)
      not added: owner showed only these 5.
-6. Known failing tests that also fail BEFORE these changes (not caused here):
+6. Mirror hands (owner: "every hand that is included can be mirrored to the opposite side to
+   create left and right hands"): `library.py` `Library.mirror(item)` saves
+   "<file> (mirrored).png" next to it (same kind, pen tip x -> 1-x, `mirror_of` in index.json;
+   asking again returns that copy); `library_dialog.py` Mirror button (hands, one or more
+   selected). Test in test_hand_kinds.py.
+7. Known failing tests that also fail BEFORE these changes (not caused here):
    test_library (one test: temp log file locked on cleanup), test_media.test_auto_timing_buttons
    (same lock), test_ui_control_regression geometry test ("font_select" hidden).
    New test modules test_strip_add_delete, test_hand_kinds: not yet in the CI chain.

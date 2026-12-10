@@ -133,6 +133,11 @@ class LibraryDialog(QDialog):
         self.kind_box.activated.connect(lambda index: self.set_kind(self.kind_box.currentText()))
         self.kind_label = QLabel('Kind')
         actions.addWidget(self.kind_label); actions.addWidget(self.kind_box)
+        self.mirror_button = QPushButton('Mirror')
+        self.mirror_button.setToolTip('Make a mirrored copy of the chosen hand(s): a right hand becomes a left '
+                                      'hand. The original stays; the copy keeps the kind and pen tip.')
+        self.mirror_button.clicked.connect(self.mirror)
+        actions.addWidget(self.mirror_button)
         self.tip_button = QPushButton('Pen tip…'); self.tip_button.clicked.connect(self.edit_tip)
         actions.addWidget(self.tip_button)
         self.rename_button = QPushButton('Rename'); self.rename_button.clicked.connect(self.rename)
@@ -192,11 +197,31 @@ class LibraryDialog(QDialog):
         self.delete_button.setEnabled(bool(chosen))
         self.tip_button.setVisible(self.category == 'hands')
         self.tip_button.setEnabled(one)
+        self.mirror_button.setVisible(self.category == 'hands')
+        self.mirror_button.setEnabled(bool(chosen))
         for widget in (self.kind_label, self.kind_box):
             widget.setVisible(self.category == 'hands')
         self.kind_box.setEnabled(one)
         if one and self.category == 'hands':
             self.kind_box.setCurrentText(chosen[0].kind)
+
+    def mirror(self):
+        chosen = self.selected()
+        if self.category != 'hands' or not chosen:
+            return
+        made, problems = [], []
+        for item in chosen:
+            try:
+                made.append(self.lib.mirror(item))
+            except Exception as exc:
+                problems.append(f'{item.name}: {exc}')
+        self.reload()
+        names = {m.file for m in made}
+        for i in range(self.grid.count()):            # the new copies are selected
+            entry = self.grid.item(i)
+            entry.setSelected(entry.data(Qt.ItemDataRole.UserRole).file in names)
+        if problems:
+            QMessageBox.warning(self, 'Mirror', '\n'.join(problems[:10]))
 
     def set_kind(self, kind):
         chosen = self.selected()

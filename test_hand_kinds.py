@@ -40,6 +40,23 @@ class HandKinds(unittest.TestCase):
         self.lib.set_kind(self.pen, 'Eraser')
         self.assertEqual(self.kinds()['Hand with pencil'], 'Eraser')
 
+    def test_mirror_makes_the_other_hand(self):
+        from PySide6.QtGui import QImage, QColor
+        src = Path(self.tmp) / 'src' / 'Half.png'
+        image = QImage(40, 20, QImage.Format.Format_ARGB32); image.fill(QColor(0, 0, 0, 0))
+        for y in range(20):
+            for x in range(10): image.setPixelColor(x, y, QColor(255, 0, 0, 255))   # left side red
+        image.save(str(src))
+        item = self.lib.add('hands', src, tip=(.1, .3), kind='Drawing')
+        copy = self.lib.mirror(item)
+        self.assertEqual((copy.kind, copy.name), ('Drawing', 'Half (mirrored)'))
+        self.assertAlmostEqual(copy.tip[0], .9); self.assertAlmostEqual(copy.tip[1], .3)
+        flipped = QImage(str(copy.path))
+        self.assertEqual(flipped.pixelColor(35, 5).red(), 255)       # red is on the right now
+        self.assertEqual(flipped.pixelColor(5, 5).alpha(), 0)
+        self.assertEqual(self.lib.mirror(item).file, copy.file)      # asked again: the same copy
+        self.assertTrue(Path(item.path).is_file())                   # the original stays
+
     def test_dialog_lists_the_row_kind(self):
         import library
         from library_dialog import LibraryDialog
