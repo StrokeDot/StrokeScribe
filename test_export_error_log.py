@@ -19,6 +19,18 @@ class ExportErrorLog(unittest.TestCase):
         self.assertTrue(messages)
         self.assertIn('Traceback', '\n'.join(logs.output))
 
+    def test_export_button_is_not_a_range(self):
+        """The Export button's click (False) once reached save() as the range: every
+        export of 2+ elements stopped with "'bool' object is not subscriptable"."""
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance() or QApplication([])
+        from app import Window
+        w = Window(); self.addCleanup(w.close)
+        calls = []
+        w.save = lambda *a, **k: calls.append((a, k))
+        w.export.setEnabled(True); w.export.click(); app.processEvents()
+        self.assertEqual(calls, [((), {})])
+
 
 if __name__ == '__main__':
     unittest.main()

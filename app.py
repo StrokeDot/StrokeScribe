@@ -9971,6 +9971,9 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         """Export. exp.25 (like Filmora's right-click Export Selected Clips / Export Selected
         Range): `span` (start, end) exports only that part of the whole video; `only` (an
         element) shows just that element, as it is in the video (its camera, its Hand motion)."""
+        # exp.72: a button's click (True/False) is never a range or an element
+        if not isinstance(span,(tuple,list)): span=None
+        if isinstance(only,bool): only=None
         if not self.drawing or (self.builder and self.builder.isRunning()) or (self.worker and self.worker.isRunning()): return
         title=('Export element: choose where; a new sequence folder will be created' if only is not None else
                'Export range: choose where; a new sequence folder will be created' if span is not None else

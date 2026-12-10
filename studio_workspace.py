@@ -4203,7 +4203,7 @@ def build_workspace(w, Canvas, BRAND_ICON):
     output_l.addWidget(w.keep_png)
     output_l.addWidget(help_note('No format ticked: PNG frames','If no video format is selected, all transparent PNG frames are kept. Export progress appears below the timeline.'))
     w.export=QPushButton('Export animation…')
-    w.export.setObjectName('soft');w.export.clicked.connect(w.save)
+    w.export.setObjectName('soft');w.export.clicked.connect(lambda checked=False: w.save())
     output_l.addWidget(w.export)
     # exp.21 (the user: in Filmora each part is moved on its own): the element as a still picture
     w.export_picture_button=QPushButton('Export picture (PNG / SVG)…')
