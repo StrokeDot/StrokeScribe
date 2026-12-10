@@ -23,6 +23,26 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 CATEGORIES = {'images': 'Images', 'hands': 'Hands', 'audio': 'Audio'}
+# exp.72 (the user: a repertoire of hands to choose from, the same way for every hand):
+# what a hand picture is for. Each hand row of the Hand panel opens the library on its kind.
+HAND_KINDS = ('Drawing', 'Eraser', 'Resting', 'Move-in')
+
+
+def guess_hand_kind(name):
+    """The kind of a hand that has none saved yet, from its name (changeable in the Library)."""
+    n = str(name).lower()
+    if 'eras' in n:
+        return 'Eraser'
+    if 'rest' in n or 'palm' in n or 'flat' in n:
+        return 'Resting'
+    if 'move' in n or 'carr' in n or 'hold' in n and 'pen' not in n and 'pencil' not in n:
+        return 'Move-in'
+    return 'Drawing'
+
+
+def kinds_shown(kind):
+    """The kinds a hand row lists: the move-in hand can also use the (palm-down) resting hands."""
+    return ('Move-in', 'Resting') if kind == 'Move-in' else (kind,)
 TYPES = {'images': ('.png', '.jpg', '.jpeg', '.webp', '.bmp', '.svg'), 'hands': ('.png',),
          'audio': ('.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac', '.opus', '.wma')}
 DELETED = 'Deleted items'
@@ -65,6 +85,7 @@ class Item:
     tip: tuple | None = None  # hands: pen tip (x, y) fractions
     path: Path = field(default=None, repr=False)
     artwork_file: Path | None = field(default=None,repr=False)
+    kind: str = ''            # hands: one of HAND_KINDS
 
     @property
     def artwork(self):
@@ -123,6 +144,8 @@ class Library:
             tip = info.get('tip')
             item = Item(category, file, info.get('name', Path(file).stem), float(info.get('added', 0)),
                         info.get('original', ''), tuple(tip) if tip else None, folder / file)
+            if category == 'hands':
+                item.kind = info.get('kind') if info.get('kind') in HAND_KINDS else guess_hand_kind(item.name)
             import re
             record=info.get('artwork')
             if isinstance(record,str) and re.fullmatch(r'[a-f0-9]{64}\.json',record):
@@ -131,7 +154,24 @@ class Library:
                 items.append(item)
         return sorted(items, key=lambda i: i.added, reverse=True)
 
-    def add(self, category, source, name=None, tip=None):
+    def add(self, category, source, name=None, tip=None, kind=None):
+        """Copy a file into the library; a hand gets its kind (kept if it was already in)."""
+        item = self._add(category, source, name, tip)
+        if category == 'hands' and kind in HAND_KINDS and not self._read('hands').get(item.file, {}).get('kind'):
+            self.set_kind(item, kind)
+        return item
+
+    def set_kind(self, item, kind):
+        """What a hand is for (one of HAND_KINDS)."""
+        if kind not in HAND_KINDS:
+            raise ValueError(f'Unknown kind of hand: {kind}')
+        index = self._read(item.category)
+        index.setdefault(item.file, {'name': item.name, 'added': item.added})
+        index[item.file]['kind'] = kind
+        self._write(item.category, index)
+        item.kind = kind
+
+    def _add(self, category, source, name=None, tip=None):
         """Copy a file into the library (a file already in it is returned as is)."""
         source = Path(source)
         if source.suffix.lower() not in TYPES[category]:

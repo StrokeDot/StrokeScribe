@@ -8,7 +8,7 @@ from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor, QImage, QPen
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QListWidget, QListWidgetItem,
     QLineEdit, QFileDialog, QMessageBox, QInputDialog, QCheckBox, QWidget, QButtonGroup,
-    QAbstractItemView,
+    QAbstractItemView, QComboBox,
 )
 
 import library
@@ -65,9 +65,11 @@ def thumbnail(path):
 class LibraryDialog(QDialog):
     """use_item(category, item) is called when the user picks an item."""
 
-    def __init__(self, parent=None, category='images', use_item=None):
+    def __init__(self, parent=None, category='images', use_item=None, kind=None):
         super().__init__(parent)
-        self.setWindowTitle('Library')
+        self.setWindowTitle(f'Library — {kind} hands' if kind else 'Library')
+        # exp.72: opened from a hand row (Drawing, Eraser, Resting, Move-in): its hands first
+        self.kind = kind if kind in library.HAND_KINDS else None
         self.resize(940, 640)
         self.use_item = use_item
         self.settings = library.load_settings()
@@ -99,6 +101,10 @@ class LibraryDialog(QDialog):
         self.search = QLineEdit(); self.search.setPlaceholderText('Search…')
         self.search.textChanged.connect(self.reload)
         bar.addWidget(self.search, 1)
+        self.all_hands = QCheckBox('All hands')
+        self.all_hands.setToolTip('Off: only the hands for this job. On: every hand in the library.')
+        self.all_hands.toggled.connect(self.reload)
+        bar.addWidget(self.all_hands)
         upload = QPushButton('⬆  Upload…'); upload.setObjectName('primary')
         upload.clicked.connect(self.upload)
         bar.addWidget(upload)
@@ -122,6 +128,11 @@ class LibraryDialog(QDialog):
         self.keep.setToolTip('Imported images, SVGs and hands are copied into the library automatically.')
         self.keep.toggled.connect(self.keep_changed)
         actions.addWidget(self.keep, 1)
+        self.kind_box = QComboBox(); self.kind_box.addItems(list(library.HAND_KINDS))
+        self.kind_box.setToolTip('What this hand is for: the Hand panel shows it in that hand\'s Library.')
+        self.kind_box.activated.connect(lambda index: self.set_kind(self.kind_box.currentText()))
+        self.kind_label = QLabel('Kind')
+        actions.addWidget(self.kind_label); actions.addWidget(self.kind_box)
         self.tip_button = QPushButton('Pen tip…'); self.tip_button.clicked.connect(self.edit_tip)
         actions.addWidget(self.tip_button)
         self.rename_button = QPushButton('Rename'); self.rename_button.clicked.connect(self.rename)
@@ -148,14 +159,25 @@ class LibraryDialog(QDialog):
                                   'so moving or deleting the originals is safe')
         self.grid.clear()
         items = self.lib.items(self.category, self.search.text())
+        hands = self.category == 'hands'
+        self.all_hands.setVisible(hands and self.kind is not None)
+        if hands and self.kind and not self.all_hands.isChecked():
+            shown = library.kinds_shown(self.kind)
+            items = [i for i in items if i.kind in shown]
         for item in items:
             entry = QListWidgetItem(thumbnail(item.path), item.name)
             entry.setData(Qt.ItemDataRole.UserRole, item)
-            entry.setToolTip(f'{item.name}\n{item.file}' + (f'\nfrom {item.original}' if item.original else ''))
+            entry.setToolTip(f'{item.name}\n{item.file}' + (f'\n{item.kind} hand' if hands else '')
+                             + (f'\nfrom {item.original}' if item.original else ''))
             self.grid.addItem(entry)
         self.empty.setVisible(not items)
-        self.empty.setText('Nothing here yet. Click Upload, or drag files onto this window.'
-                           if not self.search.text() else 'No matches.')
+        if self.search.text():
+            self.empty.setText('No matches.')
+        elif hands and self.kind and not self.all_hands.isChecked():
+            self.empty.setText(f'No {self.kind.lower()} hands yet. Click Upload, drag hand PNGs onto this '
+                               'window, or tick All hands and set a hand\'s Kind.')
+        else:
+            self.empty.setText('Nothing here yet. Click Upload, or drag files onto this window.')
         self.refresh_buttons()
 
     def selected(self):
@@ -170,6 +192,17 @@ class LibraryDialog(QDialog):
         self.delete_button.setEnabled(bool(chosen))
         self.tip_button.setVisible(self.category == 'hands')
         self.tip_button.setEnabled(one)
+        for widget in (self.kind_label, self.kind_box):
+            widget.setVisible(self.category == 'hands')
+        self.kind_box.setEnabled(one)
+        if one and self.category == 'hands':
+            self.kind_box.setCurrentText(chosen[0].kind)
+
+    def set_kind(self, kind):
+        chosen = self.selected()
+        if len(chosen) == 1 and self.category == 'hands':
+            self.lib.set_kind(chosen[0], kind)
+            self.reload()
 
     # ------------------------------------------------------------ actions
     def add_files(self, paths):
@@ -182,7 +215,7 @@ class LibraryDialog(QDialog):
                     from PIL import Image
                     found = find_tip(Image.open(path))
                     tip = found[:2] if found else None
-                self.lib.add(self.category, path, tip=tip)
+                self.lib.add(self.category, path, tip=tip, kind=self.kind)    # exp.72: this row's kind
                 added += 1
             except Exception as exc:
                 problems.append(str(exc))

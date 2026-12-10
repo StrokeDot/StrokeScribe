@@ -2476,12 +2476,15 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         self.sync_titles_timeline(force=True); self.refresh()
         self.status.setText('Resting hand '+('on.' if on else 'off: its clips are switched off.')+' Ctrl+Z undoes it.')
 
-    def choose_rest_hand_photo(self):
-        """SPEC-001: a new picture for the resting hand: every resting hand clip uses it."""
+    def choose_rest_hand_photo(self,path=None):
+        """SPEC-001: a new picture for the resting hand: every resting hand clip uses it.
+        exp.72: a file of yours (kept in the Hands library) or a hand from the library (path)."""
         import rest_hands
-        path,_=QFileDialog.getOpenFileName(self,'Resting hand: a photo of the hand','',
-                                           'Pictures (*.png *.jpg *.jpeg *.webp *.bmp)')
-        if not path: return False
+        if path is None:
+            path,_=QFileDialog.getOpenFileName(self,'Resting hand: a photo of the hand','',
+                                               'Pictures (*.png *.jpg *.jpeg *.webp *.bmp)')
+            if not path: return False
+            if path.lower().endswith('.png'): path=self.keep_in_library('hands',path,'Resting')
         try:
             data,name=rest_hands.load_photo(path)
         except Exception as exc:
@@ -2591,12 +2594,15 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         self.project_changes.mark_changed()
         return len(found)
 
-    def choose_eraser_hand(self):
-        """exp.192: your own eraser hand picture (kept in the library)."""
-        name,_=QFileDialog.getOpenFileName(self,'Eraser hand (a hand holding an eraser…)','',
-                                           'Pictures (*.png *.webp *.jpg *.jpeg)')
-        if not name: return
-        self.eraser_hand_path=self.keep_in_library('hands',name)
+    def choose_eraser_hand(self,path=None):
+        """exp.192: your own eraser hand picture (kept in the library); exp.72: or one chosen
+        from the Hands library (path)."""
+        if path is None:
+            name,_=QFileDialog.getOpenFileName(self,'Eraser hand (a hand holding an eraser…)','',
+                                               'Pictures (*.png *.webp *.jpg *.jpeg)')
+            if not name: return
+            path=self.keep_in_library('hands',name,'Eraser')
+        self.eraser_hand_path=str(path)
         self.eraser_hand.setCurrentText('My picture…')
         self.project_changes.mark_changed(); self.note_change()
         self.update_eraser_hand_name(); self.show_hand_pictures(); self.eraser_changed()
@@ -2606,8 +2612,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         mine=self.eraser_hand.currentText()=='My picture…'
         path=getattr(self,'eraser_hand_path',None)
         self.eraser_hand_name.setText(('Picture: '+Path(path).stem) if mine and path else
-                                      ('Choose a picture below.' if mine else ''))
-        self.eraser_hand_form.setRowVisible(self.eraser_hand_choose,mine)
+                                      ('Choose a picture: Library… or My PNG….' if mine else ''))
 
     def eraser_dialog(self,item=None):
         """exp.186: what an Eraser clip erases, how, and for how long. None when cancelled."""
@@ -6674,13 +6679,14 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         if ctx is not None and not ctx.get('committed'):
             self.status.setText('Import cancelled or not applied; existing artwork kept.')
         self.analysis_stage=''
-    def keep_in_library(self,category,path):
-        """Copy an imported file into the library (if enabled) and return the path to use."""
+    def keep_in_library(self,category,path,kind=None):
+        """Copy an imported file into the library (if enabled) and return the path to use.
+        A hand is kept as `kind` (Drawing, Eraser, Resting, Move-in) for its row's Library…."""
         import library
         if not library.load_settings().get('keep_imports',True):
             return path
         try:
-            return str(library.Library().add(category,path).path)
+            return str(library.Library().add(category,path,kind=kind).path)
         except Exception as exc:
             import applog; applog.error('Could not keep a library copy',exc)
             self.status.setText('Could not keep a library copy: '+str(exc)[:150])
@@ -6959,7 +6965,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         if name:
             image=QImage(name)
             if image.isNull(): QMessageBox.warning(self,'Hand','Could not read PNG.'); return
-            kept=self.keep_in_library('hands',name)
+            kept=self.keep_in_library('hands',name,'Drawing')
             self.set_hand(image,Path(name).name,kept)
     def set_hand(self,image,label,path=None,tip=None):
         """Use a hand image; place its pen tip automatically unless one is saved."""
@@ -7019,6 +7025,14 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         from library_dialog import LibraryDialog
         LibraryDialog(self,category,self.use_library_item).exec()
 
+    def pick_library_hand(self,kind,use):
+        """exp.72 (the user: "it has to be the same logic"): every hand row chooses from the
+        same Hands library, opened on that row's kind; use(item) takes the chosen hand."""
+        from library_dialog import LibraryDialog
+        def chosen(category,item):
+            if category=='hands': use(item)
+        LibraryDialog(self,'hands',chosen,kind=kind).exec()
+
     def use_library_item(self,category,item,as_element=False,placement=None,same_spot=False):
         if category=='audio':
             self.set_audio(str(item.path)); return
@@ -7063,10 +7077,8 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         choice=self.paint_hand.currentText()
         library=choice==tools_kit.PAINT_LIBRARY
         if hasattr(self,'paint_hand_form'):
-            self.paint_hand_form.setRowVisible(self.paint_hand_choose,library)
+            # exp.72: Library… / My PNG… always show (choosing one switches to it)
             self.paint_hand_form.setRowVisible(self.paint_hand_name,library)
-        else:
-            self.paint_hand_choose.setVisible(library)
         # "Same as drawing hand" paints with the drawing hand at its own size,
         # so a separate size only exists for a different painting hand.
         self.paint_hand_size.setEnabled(True)
@@ -7090,13 +7102,13 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         self.refresh()
 
     def choose_paint_hand(self):
-        """Pick the painting hand from the Hands library."""
-        from library_dialog import LibraryDialog
-        import tools_kit
-        def chosen(category,item):
-            if category!='hands': return
-            self.set_paint_hand(str(item.path),item.tip)
-        LibraryDialog(self,'hands',chosen).exec()
+        """Pick the painting hand from the Hands library (the hands that hold a tool)."""
+        self.pick_library_hand('Drawing',lambda item: self.set_paint_hand(str(item.path),item.tip))
+
+    def load_paint_hand(self):
+        """exp.72: your own PNG for the painting hand, kept in the Hands library."""
+        name,_=QFileDialog.getOpenFileName(self,'Painting hand','','PNG (*.png)')
+        if name: self.set_paint_hand(self.keep_in_library('hands',name,'Drawing'))
 
     def set_paint_hand(self,path,tip=None):
         import tools_kit
@@ -7224,7 +7236,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
 
     def choose_move_hand(self):
         name,_=QFileDialog.getOpenFileName(self,'Choose the move-in hand','','Pictures (*.png *.webp)')
-        if name: self.set_move_hand(self.keep_in_library('hands',name))
+        if name: self.set_move_hand(self.keep_in_library('hands',name,'Move-in'))
 
     def set_move_hand(self,path):
         """The move-in hand (None: the built-in one). A new picture gets its grip found by itself."""
