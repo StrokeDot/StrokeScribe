@@ -45,13 +45,18 @@ Two fixes the owner reported with screenshots (new project, one element):
    "<file> (mirrored).png" next to it (same kind, pen tip x -> 1-x, `mirror_of` in index.json;
    asking again returns that copy); `library_dialog.py` Mirror button (hands, one or more
    selected). Test in test_hand_kinds.py.
+6b. Export of 2+ elements stopped at once ("'bool' object is not subscriptable"):
+   the Export button's clicked(False) reached `save(span=False)`, so export_timeline read
+   span[0]. Fix: `studio_workspace.py` connects via lambda; `app.py` save() drops a non-tuple
+   span / bool `only`. Stopped exports now log the full traceback (`_log_export_error`).
+   Commits 3076fd5, 0c02210; test_export_error_log.py. Owner confirmed: export works.
 7. Known failing tests that also fail BEFORE these changes (not caused here):
    test_library (one test: temp log file locked on cleanup), test_media.test_auto_timing_buttons
    (same lock), test_ui_control_regression geometry test ("font_select" hidden).
-   New test modules test_strip_add_delete, test_hand_kinds: not yet in the CI chain.
+   New test modules test_strip_add_delete, test_hand_kinds, test_export_error_log: not yet in the CI chain.
 
 ## Current state
-- NOT PUSHED: 6d305f6, 0f19127, 99aa1d1 (branch proto/1.0.1-exp72). Installed locally with
+- NOT PUSHED: 6d305f6, 0f19127, 99aa1d1, 4a68c16, 3076fd5, 0c02210 (branch proto/1.0.1-exp72). Installed locally with
   local_update.py, owner clicks Restart now.
 - 34 test modules that touch the strip / Preview box: see commit message for result.
 
