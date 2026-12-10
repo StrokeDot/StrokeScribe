@@ -24,13 +24,25 @@ Two fixes the owner reported with screenshots (new project, one element):
    after any Edit… window: "Dr… Ha… Ex… Im… AI Ef…"); `artwork_workflow.py` Image card shows
    the element's own picture (was the 192 px strip frame stretched); `library_dialog.py`
    thumbnails drawn at the screen's real pixels (blurry under Windows scaling).
-5. UNFINISHED: hand repertoire (owner wants every hand row to choose from the Hands library
-   the same way, plus a set of hands by kind). Questions asked; waiting for answers and the
-   original PNG files. Library folder: C:\Users\Alejandro\Documents\StrokeScribe Library\Hands
-   (already has "Hand" and "Realistic Hand Holding Labeled Eraser").
+5. Commit 99aa1d1, hand repertoire (owner said "Yes, all" to Q1–Q5):
+   - `library.py`: HAND_KINDS (Drawing, Eraser, Resting, Move-in) saved as `kind` in the
+     Hands index.json; `guess_hand_kind` from the name when none is saved; `set_kind`;
+     `add(..., kind=)`; `kinds_shown` (Move-in also lists Resting).
+   - `library_dialog.py`: `LibraryDialog(kind=)` lists that kind, "All hands" box, "Kind" box
+     to change a hand's kind; uploads there get that kind.
+   - `studio_workspace.py` + `app.py`: every hand row has Library… (opens on its kind,
+     `pick_library_hand`) and My PNG… (kept in the library with that kind). Drawing keeps
+     Built-in list; Painting keeps "Paints with"; Move-in: Built-in / Library… / My PNG…;
+     Eraser and Resting: Library… / My PNG…. Test: test_hand_kinds.py.
+   - UNFINISHED: the owner's 5 new hand PNGs are not in the library yet: asked for their
+     folder (not found on this PC by name). Only in the owner's library, never in the repo.
+6. Known failing tests that also fail BEFORE these changes (not caused here):
+   test_library (one test: temp log file locked on cleanup), test_media.test_auto_timing_buttons
+   (same lock), test_ui_control_regression geometry test ("font_select" hidden).
+   New test modules test_strip_add_delete, test_hand_kinds: not yet in the CI chain.
 
 ## Current state
-- NOT PUSHED: 6d305f6, 0f19127 (branch proto/1.0.1-exp72). Installed locally with
+- NOT PUSHED: 6d305f6, 0f19127, 99aa1d1 (branch proto/1.0.1-exp72). Installed locally with
   local_update.py, owner clicks Restart now.
 - 34 test modules that touch the strip / Preview box: see commit message for result.
 
