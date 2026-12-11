@@ -31,6 +31,20 @@ class Rules(unittest.TestCase):
         self.assertEqual(own, {})
 
 
+    def test_older_project_gets_the_videos_rest_and_eraser(self):
+        old = {'hand_rest': False, 'eraser_hand_size': 20.}
+        hand_scope.migrate_project([old], {'hand_rest': True, 'eraser_hand_size': 45.})
+        self.assertEqual(old, {'hand_rest': True, 'eraser_hand_size': 45.})
+
+    def test_export_waits_only_for_elements_with_resting_hand(self):
+        import scenes
+        from types import SimpleNamespace as N
+        lay = N(items=[N(k=0, start=0.), N(k=1, start=2.)], moves=())
+        two = [dict(state={'settings': {'hand_rest': True, 'hand_rest_travel': 1.}}),
+               dict(state={'settings': {'hand_rest': False}})]
+        self.assertEqual(scenes.export_hand_starts(two, lay, {}), ((0., 1.),))
+
+
 class OneElement(unittest.TestCase):
     def setUp(self):
         from app import Window
@@ -56,6 +70,21 @@ class OneElement(unittest.TestCase):
         self.assertEqual(w.move_hand.isChecked(), (not video))
         w.hand_scope_use_video()
         self.assertEqual(w.settings_state()['move_hand'], video)
+
+    def test_eraser_and_rest_exception(self):
+        w = self.w
+        w.preview_scope.setCurrentIndex(0)                  # This element
+        w.eraser_hand_size.setValue(70)
+        w.hand_rest.setChecked(not w.hand_general['hand_rest'])
+        w.preview_scope.setCurrentIndex(1)                  # Whole video
+        self.assertAlmostEqual(w.eraser_tool()['size'], .70)
+        self.assertEqual(w.hand_rest_settings()['hand_rest'], (not w.hand_general['hand_rest']))
+        self.assertIn('Eraser hand', w.hand_scope_note.text())
+
+    def test_only_hand_settings_are_the_videos(self):
+        w = self.w
+        w.duration.setValue(w.duration.value() + 1); w.settings_state(); w.refresh()
+        self.assertEqual(set(w.hand_general) - set(hand_scope.HAND_KEYS), set())
 
     def test_whole_video_change_reaches_the_element(self):
         w = self.w

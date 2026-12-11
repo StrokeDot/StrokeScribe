@@ -886,9 +886,13 @@ def pencil_picture(image):
 _PENCIL_PICTURES=OrderedDict()
 
 
-def under_pencil(frame,drawing,image,width,height,rect,progress,brush_width,stroke_spacing=.55):
+def under_pencil(frame,drawing,image,width,height,rect,progress,brush_width,stroke_spacing=.55,painted=None):
     """exp.2: puts the pencil pass under a frame of painted colour (frame: the colour already
-    masked by where it is painted): pencil x where it is drawn, under what is not yet coloured."""
+    masked by where it is painted): pencil x where it is drawn, under what is not yet coloured.
+
+    painted (exp.72, the user: the picture was darker while painting, then turned lighter at the
+    end): the paint mask. Where the colour is painted the pencil is gone, so a see-through part
+    of the picture (light paper) does not show the pencil through it."""
     if pencil_key(drawing) is None: return frame
     try:
         plan=plan_for(drawing,image,brush_width,stroke_spacing)
@@ -901,10 +905,18 @@ def under_pencil(frame,drawing,image,width,height,rect,progress,brush_width,stro
         a=np.minimum(np.asarray(picture.getchannel('A'),np.uint16),
                      np.asarray(alpha.resize(picture.size),np.uint16))
         picture.putalpha(Image.fromarray(a.astype(np.uint8),'L'))
-        p=QPainter(frame)
+        layer=QImage(frame.size(),QImage.Format.Format_ARGB32_Premultiplied)
+        layer.fill(Qt.GlobalColor.transparent)
+        p=QPainter(layer)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOver)
         p.drawImage(rect,qimage(picture))
+        if painted is not None:
+            p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut)
+            p.drawImage(0,0,painted)
+        p.end()
+        p=QPainter(frame)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOver)
+        p.drawImage(0,0,layer)
         p.end()
     except Exception:
         pass
@@ -944,7 +956,7 @@ def render_adaptive(drawing,image,width,height,progress,thickness,brush_width,
     p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
     p.drawImage(0,0,mask)
     p.end()
-    painted=under_pencil(painted,drawing,image,width,height,rect,progress,brush_width,stroke_spacing)
+    painted=under_pencil(painted,drawing,image,width,height,rect,progress,brush_width,stroke_spacing,mask)
     from svg_guide_cleanup import remove_svg_guides
     outline=remove_svg_guides(render(drawing,1,width,height,thickness),
                               mask,image,rect,progress/.98)

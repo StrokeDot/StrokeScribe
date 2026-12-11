@@ -6,7 +6,7 @@ rely on) are unchanged; this only presents them.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QThread, Qt, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QListWidget,
                                QListWidgetItem, QVBoxLayout)
@@ -69,7 +69,42 @@ def short(text):
     return SHORT.get(text, text)
 
 PREVIEW_WIDTH = 400
-PREVIEW_FRAMES = 18
+# exp.72 (the user: too fast to see how the modes differ): 48 frames over about 6 seconds, and
+# the finished picture stays a moment before the preview starts again.
+PREVIEW_FRAMES = 48
+FRAME_MS = 125
+HOLD_FRAMES = 8
+
+
+_KEEP = []                    # route workers of closed windows, until they finish
+
+
+class RouteWorker(QThread):
+    """exp.72 (the user: choosing a mode froze the window): plans a mode's brush route off the
+    window's thread, on a copy of the element (the plan is kept by content, so the preview finds it)."""
+    def __init__(self, drawing, options, parts):
+        super().__init__()
+        self.drawing, self.options, self.parts = drawing, options, parts
+
+    def run(self):
+        try:
+            import copy
+            from adaptive_hand import PENCIL_METHODS, apply_pencil, plan_for
+            mode = self.options.get('reveal_mode')
+            image = self.options.get('final_image')
+            if mode not in PENCIL_METHODS or image is None or image.isNull():
+                return
+            d = copy.copy(self.drawing)
+            for n in ('ai_parts_image', 'ai_parts_digest', 'ai_parts_count'):
+                if n in d.__dict__: delattr(d, n)
+            for n, v in self.parts.items(): setattr(d, n, v)
+            d.paint_look = self.options.get('paint_look') or 'classic'
+            apply_pencil(d, self.options.get('pencil_first') or '')
+            d.paint_method = mode
+            plan_for(d, image, float(self.options.get('brush_width', .14)),
+                     float(self.options.get('stroke_spacing', .55)))
+        except Exception:
+            pass          # the preview plans it itself then (and shows any error)
 
 
 class PaintModeDialog(QDialog):
@@ -166,7 +201,8 @@ class PaintModeDialog(QDialog):
         self.list.itemDoubleClicked.connect(lambda item: self.accept() if self.chosen == item.data(Qt.ItemDataRole.UserRole) else None)
         self.render_timer = QTimer(self); self.render_timer.setInterval(0)
         self.render_timer.timeout.connect(self.render_next)
-        self.play_timer = QTimer(self); self.play_timer.setInterval(110)
+        self.play_timer = QTimer(self); self.play_timer.setInterval(FRAME_MS)
+        self._workers = []          # route workers still running (kept until they finish)
         self.play_timer.timeout.connect(self.play_next)
         start = self.items.get(current) or next(iter(self.items.values()))
         self.list.setCurrentItem(start)
@@ -269,8 +305,28 @@ class PaintModeDialog(QDialog):
         self._frames[key] = []
         self._pending = (key, options, fractions)
         self.preview.setText('Preparing the preview…')
-        self.note.setText('The first frame can take a few seconds while the brush route is planned.')
-        QTimer.singleShot(30, self.render_timer.start)        # let the text show first
+        self.note.setText('Planning the brush route for this mode… the window stays free meanwhile.')
+        worker = RouteWorker(self.window_.drawing, options, self._parts_attrs(mode))
+        self._workers.append(worker)
+
+        def planned(worker=worker, key=key):
+            if worker in _KEEP: _KEEP.remove(worker)
+            try:
+                if worker in self._workers: self._workers.remove(worker)
+                if self.isVisible() and self._pending is not None and self._pending[0] == key == self._key():
+                    self.render_timer.start()
+            except RuntimeError:
+                pass              # the window was closed meanwhile
+        worker.finished.connect(planned)
+        worker.start()
+
+    def _parts_attrs(self, mode):
+        """The Parts this window previews, as element attributes (see _with_parts)."""
+        if mode not in WITH_PARTS or self.parts != 'ai' or self.ai_labels is None:
+            return {}
+        import hashlib
+        return dict(ai_parts_image=self.ai_labels, ai_parts_digest=hashlib.sha1(self.ai_labels.tobytes()).hexdigest(),
+                    ai_parts_count=int(self.ai_labels.info.get('parts') or 0) or None)
 
     def render_next(self):
         if self._pending is None:
@@ -319,9 +375,11 @@ class PaintModeDialog(QDialog):
         frames = self._frames.get(self._key()) or []
         if not frames:
             self.play_timer.stop(); return
-        self.preview.setPixmap(frames[self._shown % len(frames)])
+        cycle = len(frames) + HOLD_FRAMES          # the finished picture stays a moment
+        self.preview.setPixmap(frames[min(self._shown % cycle, len(frames) - 1)])
         self._shown += 1
 
     def done(self, result):
         self.render_timer.stop(); self.play_timer.stop()
+        _KEEP.extend(self._workers)   # a route being planned finishes on its own (no wait on close)
         super().done(result)

@@ -3589,7 +3589,7 @@ def build_workspace(w, Canvas, BRAND_ICON):
     w.timing_form=a
     w.speed=w.number(.1,5,1,.1);a.addRow('Playback speed',w.speed)
     w.thickness=w.number(.1,10,1,.1);a.addRow('Line width',w.thickness)
-    w.artwork_size=w.number(25,200,100,5)
+    w.artwork_size=w.number(25,200,100,1)        # exp.72 (the user): the arrows go one by one
     w.artwork_size.setSuffix('%')
     w.artwork_size.setToolTip('Scale only the artwork, not the hand. The hand size stays controlled by Hand Size. Above 100% may crop the artwork.')
     # Size and position are one setting with two homes: Handwriting → Placement
@@ -3801,12 +3801,17 @@ def build_workspace(w, Canvas, BRAND_ICON):
                             'Ink appearance: the paint soaks in like ink, with a ragged, grainy edge.')
     a2.addRow('Paint look',w.paint_look)
     # exp.2 (the user: "pencil first, then colour"): a pencil pass before the colour
-    w.pencil_first=QComboBox()
-    w.pencil_first.addItems(['Off','Hand drawing — real strokes and lines','Painter — real parts, strokes follow the shape',
-                             'Adaptive Hand Painting','Zigzag sweep'])
-    w.pencil_first.setToolTip('Draw the picture in pencil first (its gray tones), then paint the colour over it '
-                              'with the Paint mode. Choose how the pencil pass is drawn; it takes half the paint time.')
-    a2.addRow('Pencil first',w.pencil_first)
+    # exp.72 (the user: two lists of modes were redundant): one switch; the sketch is drawn the
+    # way the Paint mode paints. The saved setting stays 'Off' / 'On' (w.pencil_first).
+    w.pencil_first=QComboBox(); w.pencil_first.addItems(['Off','On']); w.pencil_first.hide()
+    w.pencil_sketch=QCheckBox('Pencil sketch first')
+    w.pencil_sketch.setToolTip('Draw the picture in grey pencil first, the same way the Paint mode paints, '
+                               'then paint the colour over it. The sketch takes half the paint time.')
+    a2.addRow('',w.pencil_sketch)
+    w.pencil_sketch.toggled.connect(lambda on: w.pencil_first.setCurrentIndex(1 if on else 0))
+    def _pencil_shown(index):
+        w.pencil_sketch.blockSignals(True); w.pencil_sketch.setChecked(index==1); w.pencil_sketch.blockSignals(False)
+    w.pencil_first.currentIndexChanged.connect(_pencil_shown)
     w.pencil_first.currentIndexChanged.connect(lambda *_: w.refresh())
     a2.setRowVisible(w.paint_look,False)      # exp.181: chosen in the Paint mode picker (with its preview)
     w.paint_look.currentIndexChanged.connect(lambda *_: w.refresh())
@@ -4718,8 +4723,12 @@ def build_workspace(w, Canvas, BRAND_ICON):
     outer.addLayout(footer)
 
     # Retain the existing preview/export signal wiring.
-    for widget in (w.duration,w.speed,w.thickness,w.artwork_size,w.picture_x,w.picture_y):
+    for widget in (w.duration,w.speed,w.thickness):
         widget.valueChanged.connect(w.refresh)
+    # exp.72 (the user: Scale / Position were not smooth): a slider drag sends many values; the
+    # preview is redrawn at most every 40 ms instead of once per value.
+    for widget in (w.artwork_size,w.picture_x,w.picture_y):
+        widget.valueChanged.connect(w.schedule_refresh)
     for widget in (w.handsize,w.ax,w.ay):
         widget.valueChanged.connect(w.schedule_hand_refresh)
     w.showhand.toggled.connect(w.refresh)

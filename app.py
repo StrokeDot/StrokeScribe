@@ -2863,7 +2863,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         """exp.64: the hand's corner (Hand panel → Corner) on a W × H screen, as hand_spot_at
         gives it ((x, y), the hand's height below the tip), for when no waiting hand is known."""
         from frame_render import REST_CORNERS
-        corner=self.hand_rest_corner.currentText() if hasattr(self,'hand_rest_corner') else 'Bottom right'
+        corner=self.hand_value('hand_rest_corner') if hasattr(self,'hand_rest_corner') else 'Bottom right'
         fx,fy=REST_CORNERS.get(corner,REST_CORNERS['Bottom right'])
         return (fx*W,fy*H),H*.1
 
@@ -4321,6 +4321,8 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         self.selected_overlay=None
         self._legacy_titles=[]
         from projects import qimage_from_b64
+        hand_scope.migrate_project([(s.get('state') or {}).get('settings') for s in scene_list],
+                                   (data.get('settings') or {}))       # exp.72: older projects
         for k,scene in enumerate(scene_list):
             # exp.120: the pictures saved with the project (none: made after opening).
             try: scene['thumb']=qimage_from_b64(scene.pop('thumb_png',None))
@@ -4423,6 +4425,8 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
                        **__import__('picture_look').DEFAULTS,
                        # Older projects: one Left-handed switch for both hands.
                        'paint_left_handed':bool(settings.get('left_handed',False))},**settings)
+        # exp.72: Pencil first is a switch now (older projects named a mode: on)
+        settings['pencil_first']='Off' if (settings.get('pencil_first') or 'Off')=='Off' else 'On'
         # Settings first (without a refresh storm), then the drawing.
         # The video's own settings (resolution, frame rate, formats, background) are one
         # for the whole project: switching elements keeps them (exp.100; elements could
@@ -5558,7 +5562,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             memo[key]=(self.drawing,options,seconds_of(self.drawing,options),self.preview_camera(options))
             return memo[key]
         state=self.scenes[k]['state']
-        rest=self.hand_rest_settings()             # exp.143: the same for every element
+        rest=self.hand_rest_settings(k)            # exp.72: element k's own (or the video's)
         key=(id(state),width,height,over,tuple(sorted(rest.items())),tuple(self.scenes[k].get('glide') or ()),repr(self.scenes[k].get('glide_path')),
              self.scenes[k].get('hand_flow'),repr(self.scenes[k].get('hand_end')),repr(self.scenes[k].get('hand_start')),self.scenes[k].get('hand_begin'),self.scenes[k].get('_motion_cut'))      # exp.38/40/44/46
         cached=self._scene_cache.get(id(state))
@@ -6384,7 +6388,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
                  repr(self.hand_video(None)),repr([dict(c) for c in self.live_clips()]),
                  tuple((s.get('art_off'),s.get('hand_off'),s.get('hand_link'),s.get('hand_flow'),repr(s.get('hand_end')),repr(s.get('hand_start')),s.get('hand_begin'),s.get('_motion_cut'),
                         s.get('transition'),s.get('transition_seconds'),s.get('uid')) for s in self.scenes),
-                 repr(self.eraser_tool()),repr(self.board_frames()),tuple(sorted(self.hidden_elements())),
+                 repr([self.eraser_tool(j) for j in range(len(self.scenes))]),repr(self.board_frames()),tuple(sorted(self.hidden_elements())),
                  tuple((it.k,it.start,it.length) for it in self.timeline_layout().items),self.timeline_layout().total,
                  repr([self.hand_video(k).get('hand_video_start') for k in range(len(self.scenes))]))
         except Exception:
@@ -6410,8 +6414,8 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             fixed=[c for c in self.live_clips() if c.get('hand_fixed')]
             if fixed: options['_fixed_hand_clips']=tuple(dict(c) for c in fixed)   # exp.222
             if self.scenes[k].get('hand_off'): options['hand_off']=True   # E on its Hand bar
-            tool=self.eraser_tool()
-            if tool is not None: options['eraser_tool']=tool     # exp.196: one for the video
+            tool=self.eraser_tool(k)
+            if tool is not None: options['eraser_tool']=tool     # exp.72: element k's own (or the video's)
             elements.append(dict(drawing=drawing,options=options,camera=camera,uid=self.scenes[k].get('uid'),
                                  transition=self.scenes[k]['transition'],
                                  move_seconds=self.scenes[k]['transition_seconds']))
@@ -6429,14 +6433,13 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             import applog; applog.error('Linked hands',exc)
         return elements
 
-    def eraser_tool(self):
-        """exp.196: the Eraser hand (one for the whole video) as render options take it. Kept out
-        of the elements' own settings: changing it (e.g. its size) remakes only the frames
-        with an eraser, not the whole video (it nearly froze the program)."""
+    def eraser_tool(self,k=None):
+        """exp.196: the Eraser hand as render options take it (exp.72: element k's own, else the
+        video's). Changing it (e.g. its size) remakes only the frames with an eraser."""
         if not hasattr(self,'eraser_hand'): return None
-        return dict(kind=self.eraser_hand.currentText(),path=getattr(self,'eraser_hand_path',None),
-                    size=self.eraser_hand_size.value()/100.,left=self.left_handed.isChecked(),
-                    on=self.eraser_hand_on.isChecked())
+        return dict(kind=self.hand_value('eraser_hand',k),path=getattr(self,'eraser_hand_path',None),
+                    size=float(self.hand_value('eraser_hand_size',k))/100.,left=bool(self.hand_value('left_handed',k)),
+                    on=self.hand_value('eraser_hand_on',k) is not False)
 
     def eraser_changed(self):
         """exp.196: the Eraser hand changed: once the slider / box stops (not every step)."""
@@ -7522,6 +7525,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         from projects import set_widget_value
         from scenes import GLOBAL_SETTINGS
         keep=set(GLOBAL_SETTINGS)|set(self.KEEP_FOR_NEW_ELEMENT)
+        held=getattr(self,'_hand_loading',False); self._hand_loading=True   # exp.72: not a user change
         for name,value in getattr(self,'_fresh_settings',{}).items():
             if name in keep: continue
             widget=getattr(self,name,None)
@@ -7532,6 +7536,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         for name in ('sync_entrance_switches','update_applicable','camera_mode_changed'):
             try: getattr(self,name)()
             except Exception: pass
+        self._hand_loading=held
         self.hand_own={}                          # exp.72: a new element follows the video's hands
         self.show_hand_values()
 
@@ -7554,24 +7559,65 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         if hasattr(self,'hand_scope_reset'):
             self.hand_scope_reset.clicked.connect(lambda checked=False: self.hand_scope_use_video())
 
+    def hand_value(self,name,k=None):
+        """exp.72: hand setting `name` of element k (None: the one being edited): its own, else
+        the whole video's (the panel may be showing the video's while the element has its own)."""
+        from projects import widget_value
+        general=getattr(self,'hand_general',None)
+        if k is not None and k!=self.scene_index and 0<=k<len(self.scenes):
+            state=self.scenes[k].get('state')
+            settings=(state or {}).get('settings') or {}
+            if name in settings: return settings[name]
+            if general and name in general: return general[name]
+            return widget_value(getattr(self,name))
+        own=getattr(self,'hand_own',None) or {}
+        if name in own: return own[name]
+        if general and name in general: return general[name]
+        return widget_value(getattr(self,name))
+
+    def any_hand_rest(self):
+        """exp.72: some element of the video has its hand waiting in a corner."""
+        if not getattr(self,'hand_rest',None): return False
+        return any(self.hand_value('hand_rest',k) for k in range(max(1,len(self.scenes))))
+
     def hand_scope_effective(self,state):
         """settings_state(): the hands this element uses (its own, else the whole video's)."""
         import hand_scope
         if getattr(self,'hand_general',None) is None:
             self.hand_general={k:state[k] for k in hand_scope.HAND_KEYS if k in state}
+            self._hand_shown={k:state[k] for k in hand_scope.HAND_KEYS if k in state}
+        self.hand_take_changes(state)
         own=getattr(self,'hand_own',None) or {}
         state.update(hand_scope.effective(self.hand_general,own,state))
         state['hand_own']=dict(own)
 
     def hand_setting_changed(self,name):
-        """A hand control changed: in Whole video for every element without its own setting,
-        in This element (or Board) for this element only."""
+        """A hand control changed: the preview again (hand_take_changes keeps the setting)."""
         if getattr(self,'_hand_loading',False) or getattr(self,'_entering_scene',False): return
-        import hand_scope
         from projects import widget_value
-        value=widget_value(getattr(self,name))
-        if getattr(self,'hand_general',None) is None:
-            self.hand_scope_effective({k:widget_value(getattr(self,k)) for k in hand_scope.HAND_KEYS})
+        import hand_scope
+        if self.hand_take_changes({k:widget_value(getattr(self,k)) for k in hand_scope.HAND_KEYS}):
+            self.schedule_refresh()
+
+    def hand_take_changes(self,values):
+        """exp.72: the hand controls that differ from what the panel last showed were changed by
+        the user: in Whole video for every element without its own setting, in This element (or
+        Board) for this element only. Done wherever the settings are read, so a redraw that runs
+        before the change signal already sees it."""
+        if getattr(self,'_hand_loading',False) or getattr(self,'_entering_scene',False): return False
+        if getattr(self,'hand_general',None) is None: return False
+        import hand_scope
+        values={k:v for k,v in values.items() if k in hand_scope.HAND_KEYS}     # hand settings only
+        shown=self.__dict__.setdefault('_hand_shown',{})
+        changed=[k for k,v in values.items() if k in shown and shown[k]!=v]
+        for k,v in values.items():
+            shown.setdefault(k,v)
+        for name in changed:
+            self.hand_store(name,values[name]); shown[name]=values[name]
+        return bool(changed)
+
+    def hand_store(self,name,value):
+        import hand_scope
         if self.hand_scope_general():
             self.hand_general[name]=value
             for k,scene in enumerate(self.scenes):
@@ -7584,7 +7630,6 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             hand_scope.set_own(self.hand_own,self.hand_general,name,value)
         self.project_changes.mark_changed()
         self.update_hand_scope_note()
-        self.schedule_refresh()
 
     def show_hand_values(self):
         """The Hand panel shows the whole video's hands (Whole video) or this element's."""
@@ -7595,15 +7640,36 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         current={k:widget_value(getattr(self,k)) for k in hand_scope.HAND_KEYS}
         values=(dict(current,**self.hand_general) if self.hand_scope_general()
                 else hand_scope.effective(self.hand_general,self.hand_own,current))
+        values={k:v for k,v in values.items() if k in hand_scope.HAND_KEYS}
         held=self._hand_loading; self._hand_loading=True
+        changed=False
         try:
             for k,v in values.items():
                 widget=getattr(self,k)
                 if widget_value(widget)==v: continue
-                set_widget_value(widget,v)          # the panel's own switches follow (no new setting)
+                # quietly, as a scene is loaded: a change signal here reached other controls
+                # (it put the element before's Draw time on this one)
+                widget.blockSignals(True)
+                try: set_widget_value(widget,v)
+                finally: widget.blockSignals(False)
+                changed=True
         finally:
             self._hand_loading=held
+        if changed: self.hand_panel_follow()
+        self._hand_shown={k:widget_value(getattr(self,k)) for k in hand_scope.HAND_KEYS}
         self.update_hand_scope_note()
+
+    def hand_panel_follow(self):
+        """What the hand controls' signals would update: section switches, mirrors, labels."""
+        import ui_sections
+        try: ui_sections.sync_all(self)
+        except Exception: pass
+        if hasattr(self,'move_in_with_hand'):
+            self.move_in_with_hand.blockSignals(True); self.move_in_with_hand.setChecked(self.move_hand.isChecked())
+            self.move_in_with_hand.blockSignals(False)
+        for name in ('sync_hand_sides','update_eraser_hand_name','update_paint_hand_label','update_move_hand_label'):
+            try: getattr(self,name)()
+            except Exception: pass
 
     def hand_scope_use_video(self):
         """This element: drop its own hand settings; it follows the whole video again."""
@@ -7903,7 +7969,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
     def element_fingerprint(self,k):
         uid,rev=self.current_rev() if k==self.scene_index else self.scene_rev(k)
         return ('el',uid,rev,self.hand_digest(),self.preview_background.currentText(),
-                repr(getattr(self,'background_color',None)),self.hand_rest_settings(),
+                repr(getattr(self,'background_color',None)),self.hand_rest_settings(k),
                 # exp.205 (the user: every way of moving looked the same): the element's own glide
                 # (how long, how it moves) is part of its frames; the old ones were shown.
                 repr(self.scenes[k].get('glide')) if 0<=k<len(self.scenes) else None,
@@ -7912,11 +7978,11 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
                 tuple((s.get('hand_flow'),repr(s.get('hand_end')),repr(s.get('hand_start')),s.get('hand_begin'),s.get('_motion_cut')) for s in self.scenes),   # exp.218/38/40/44
                 (bool(self.scenes[k].get('art_off')),bool(self.scenes[k].get('hand_off'))) if 0<=k<len(self.scenes) else None)
 
-    def hand_rest_settings(self):
-        """exp.143: the hand waiting in a corner, for every element of the video."""
+    def hand_rest_settings(self,k=None):
+        """exp.143: the hand waiting in a corner (exp.72: element k's own, else the video's)."""
         if not hasattr(self,'hand_rest'): return {}
-        return dict(hand_rest=self.hand_rest.isChecked(),hand_rest_corner=self.hand_rest_corner.currentText(),
-                    hand_rest_travel=self.hand_rest_travel.value(),
+        return dict(hand_rest=bool(self.hand_value('hand_rest',k)),hand_rest_corner=self.hand_value('hand_rest_corner',k),
+                    hand_rest_travel=float(self.hand_value('hand_rest_travel',k)),
                     hand_under=self.hand_under.isChecked() if hasattr(self,'hand_under') else False)
 
     def hand_video(self,k):
@@ -7940,15 +8006,15 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         """exp.236: (start, way in seconds) of the elements' hands on the timeline (the way in: the
         element's own, or the Hand panel's)."""
         try:
-            if len(self.scenes)<2 or not getattr(self,'hand_rest',None) or not self.hand_rest.isChecked():
+            if len(self.scenes)<2 or not self.any_hand_rest():
                 return ()
-            default=float(self.hand_rest_travel.value())
             hidden=self.hidden_elements()
             import scenes as _scenes
             out=list(_scenes.camera_changes(self.scenes,self.timeline_layout(),hidden))     # exp.64
             for it in self.timeline_layout().items:
                 s=self.scenes[it.k]
-                if it.k in hidden or s.get('hand_off') or s.get('art_off'): continue
+                if it.k in hidden or s.get('hand_off') or s.get('art_off') or not self.hand_value('hand_rest',it.k): continue
+                default=float(self.hand_value('hand_rest_travel',it.k))
                 glide=s.get('glide') or ()
                 lead=float(glide[0]) if glide and float(glide[0] or 0)>0 else default
                 out.append((round(it.start,4),round(lead,4)))
@@ -8166,7 +8232,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
 
     def hand_marks(self):
         """exp.147: for the Hand row: each element's (start, glide in, drawing, glide back)."""
-        if not self.all_scenes() or not getattr(self,'hand_rest',None) or not self.hand_rest.isChecked():
+        if not self.all_scenes() or not self.any_hand_rest():
             return []
         from frame_render import travel_plan
         marks=[]
@@ -8332,7 +8398,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         def style(value):
             # exp.37 (the user: "a quick start with a curved way"): its shape and its speed, combined
             return WayStyleBox(value)
-        default=float(self.hand_rest_travel.value())
+        default=float(self.hand_value('hand_rest_travel',k))
         stored=tuple(self.scenes[k].get('glide') or ())
         paths=dict(self.scenes[k].get('glide_path') or {})
         ui=self.hand_ways_dialog(f'Hand way in and back: element {k+1}',
@@ -8681,7 +8747,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         time order, to see how they follow each other and to shape any of them."""
         from PySide6.QtWidgets import QDialog
         from glide_path_dialog import HandPathsDialog
-        if not getattr(self,'hand_rest',None) or not self.hand_rest.isChecked():
+        if not self.any_hand_rest():
             self.status.setText('Hand paths: the hand ways are there when the hand waits in its corner (Hand panel).'); return
         self.store_scene(thumbnail=False)
         self.show_busy_now('Hand paths','Finding every way of the hands…')
@@ -9127,7 +9193,9 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
     def rest_hand_info(self,width,height,seconds,busy_too=False):
         """(options, place) of the waiting hand at `seconds`, ready for paint_rest_hand, or
         None when it is not there (busy_too, exp.224: also while an element's hand draws)."""
-        if not getattr(self,'hand_rest',None) or not self.hand_rest.isChecked() or self.board_mode() or not self.drawing:
+        if not getattr(self,'hand_rest',None) or self.board_mode() or not self.drawing:
+            return None
+        if not (self.any_hand_rest() if self.all_scenes() else self.hand_value('hand_rest')):
             return None
         from frame_render import hand_window, rest_out
         out=0.
@@ -9377,6 +9445,12 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         playhead=getattr(self,'_playhead_only',False); self._playhead_only=False
         if self._preparing or getattr(self,'_suspend_refresh',False):
             return
+        if not playhead and hasattr(self,'hand_general'):
+            # exp.72: a hand control just changed: keep it (and reach the other elements) before
+            # the timeline is worked out, whatever order the change signals come in
+            from projects import widget_value
+            import hand_scope
+            self.hand_take_changes({k:widget_value(getattr(self,k)) for k in hand_scope.HAND_KEYS})
         if not playhead and not self._restoring:
             # exp.22/23: a longer / shorter element moves what comes after it. The lengths are
             # worked out fresh here: the remembered ones are from before the change (the view
@@ -9605,7 +9679,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             erase=None
             if hasattr(self,'eraser_hand'):
                 import eraser_clips
-                tool=eraser_clips.erase_options(dict(options,eraser_tool=dict(kind=self.eraser_hand.currentText(),
+                tool=eraser_clips.erase_options(dict(options,eraser_tool=dict(kind=self.hand_value('eraser_hand'),
                     path=getattr(self,'eraser_hand_path',None),size=.45,left=self.left_handed.isChecked())),
                     {'effect':'Eraser'})['erase']
                 erase=tool.get('image')

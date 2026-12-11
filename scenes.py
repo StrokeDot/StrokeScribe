@@ -32,9 +32,10 @@ DEFAULT_TRANSITION_SECONDS = 1.2
 GLOBAL_SETTINGS = ('res', 'fps', 'webm', 'webm_quality', 'mov', 'mp4', 'mp4_background', 'keep_png',
                    'sound_on', 'sound_volume', 'fast_export', 'preview_background', 'background_color',
                    'sound_pencil_file', 'sound_brush_file', 'sound_eraser_file',
-                   'hand_rest', 'hand_rest_corner', 'hand_rest_travel', 'hand_under',       # exp.143/155
-                   # exp.195: the eraser hand is one for the whole video (the Goes out clips)
-                   'eraser_hand', 'eraser_hand_size', 'eraser_hand_path', 'eraser_hand_on')
+                   'hand_under',                                   # exp.155
+                   # exp.72 (the user): the resting and eraser hands are the element's own
+                   # (hand_scope.py); the eraser's picture stays one for the whole video
+                   'eraser_hand_path')
 
 
 def transition_seconds(kind, seconds, last=False):
@@ -266,14 +267,18 @@ def hand_handover(items, elements, hidden=()):
 
 def export_hand_starts(scenes, lay, settings):
     """exp.236: (start, way in seconds) of the elements' hands (as app.hand_starts)."""
-    if not (settings or {}).get('hand_rest'):
+    def own(k, key, fallback):
+        # exp.72: each element's own resting hand (its stored settings), else the video's
+        state = scenes[k].get('state') or {}
+        return (state.get('settings') or {}).get(key, (settings or {}).get(key, fallback))
+    if not any(own(it.k, 'hand_rest', False) for it in lay.items):
         return ()
-    default = float((settings or {}).get('hand_rest_travel', 1.5) or 1.5)
     out = list(camera_changes(scenes, lay))                     # exp.64
     for it in lay.items:
         s = scenes[it.k]
-        if s.get('hand_off') or s.get('art_off') or s.get('hidden'):
+        if s.get('hand_off') or s.get('art_off') or s.get('hidden') or not own(it.k, 'hand_rest', False):
             continue
+        default = float(own(it.k, 'hand_rest_travel', 1.5) or 1.5)
         glide = s.get('glide') or ()
         lead = float(glide[0]) if glide and float(glide[0] or 0) > 0 else default
         out.append((round(it.start, 4), round(lead, 4)))

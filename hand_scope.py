@@ -2,17 +2,33 @@
 the whole video; in This element it sets an exception for that element only. An element's own
 setting wins; the elements without one follow the whole video's setting.
 
-Drawing, painting and move-in hands. The eraser hand and the resting hand are already one for
-the whole video (scenes.GLOBAL_SETTINGS)."""
+Drawing, painting, move-in, eraser and resting hands (the eraser's own picture and the Hand
+row's place under the cameras stay one for the whole video)."""
 
 HAND_KEYS = ('showhand', 'handsize', 'ax', 'ay', 'left_handed',
              'show_paint_hand', 'paint_hand', 'paint_hand_size', 'paint_left_handed',
-             'move_hand', 'move_hand_size', 'move_hand_gx', 'move_hand_gy')
+             'move_hand', 'move_hand_size', 'move_hand_gx', 'move_hand_gy',
+             'eraser_hand_on', 'eraser_hand', 'eraser_hand_size',
+             'hand_rest', 'hand_rest_corner', 'hand_rest_travel')
 
 NAMES = {'showhand': 'Drawing hand', 'handsize': 'Drawing hand', 'ax': 'Drawing hand', 'ay': 'Drawing hand',
          'left_handed': 'Drawing hand', 'show_paint_hand': 'Painting hand', 'paint_hand': 'Painting hand',
          'paint_hand_size': 'Painting hand', 'paint_left_handed': 'Painting hand', 'move_hand': 'Move-in hand',
-         'move_hand_size': 'Move-in hand', 'move_hand_gx': 'Move-in hand', 'move_hand_gy': 'Move-in hand'}
+         'move_hand_size': 'Move-in hand', 'move_hand_gx': 'Move-in hand', 'move_hand_gy': 'Move-in hand',
+         'eraser_hand_on': 'Eraser hand', 'eraser_hand': 'Eraser hand', 'eraser_hand_size': 'Eraser hand',
+         'hand_rest': 'Resting hand', 'hand_rest_corner': 'Resting hand', 'hand_rest_travel': 'Resting hand'}
+
+# Before exp.72 these were one for the whole video: an older element's copy of them may be stale.
+WERE_GLOBAL = ('eraser_hand_on', 'eraser_hand', 'eraser_hand_size',
+               'hand_rest', 'hand_rest_corner', 'hand_rest_travel')
+
+
+def migrate_project(scene_settings, video_settings):
+    """An older project: every element gets the video's resting / eraser hand (in place)."""
+    legacy = {k: video_settings[k] for k in WERE_GLOBAL if k in (video_settings or {})}
+    for settings in scene_settings:
+        if isinstance(settings, dict) and 'hand_own' not in settings:
+            settings.update(legacy)
 
 
 def own_from(settings, general):
