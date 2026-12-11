@@ -38,6 +38,14 @@ class StripAddDelete(unittest.TestCase):
     def test_preview_starts_on_whole_video(self):
         self.assertEqual(self.w.preview_scope.currentText(), 'Whole video')
 
+    def test_one_element_preview_choices_open_and_kept(self):
+        # the user: with one new picture, This element, Whole video and Board can be chosen
+        self.assertTrue(self.w.preview_scope.isEnabled())
+        for i in (0, 2):
+            self.w.preview_scope.setCurrentIndex(i); self.w.fill_scenes()
+            self.assertEqual(self.w.preview_scope.currentIndex(), i)
+        self.assertTrue(self.w.board_mode())
+
     def test_only_element_can_be_deleted_and_undone(self):
         self.assertTrue(self.w.scene_delete.isEnabled())
         self.w.delete_scene(ask=False)

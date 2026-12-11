@@ -4660,10 +4660,13 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
                                          if last else 'How the camera goes from this scene to the next one.')
         self.scene_transition_time.setEnabled(scene['transition']=='Show everything' if last
                                               else scene['transition'] not in ('Cut','Same page'))
-        self.preview_scope.setEnabled(many)
-        # exp.72 (the user: the default must be the whole video, not This element): with one
-        # element the (disabled) Preview box says Whole video; it is the same picture.
-        if not many and self.preview_scope.currentIndex()!=1:
+        # exp.72 (the user): This element, Whole video and Board can be chosen with one element too.
+        self.preview_scope.setEnabled(True)
+        # The default is the whole video: when the project comes down to (or starts with) one
+        # element the box says Whole video; after that the user's choice is kept.
+        became_one=not many and getattr(self,'_scope_count',None)!=1
+        self._scope_count=len(self.scenes)
+        if became_one and self.preview_scope.currentIndex()!=1:
             self.preview_scope.blockSignals(True); self.preview_scope.setCurrentIndex(1); self.preview_scope.blockSignals(False)
         self.export_all_scenes.setEnabled(many)
         self.export_all_scenes.setText(f'Export all {len(self.scenes)} elements as one video' if many
@@ -5499,7 +5502,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
 
     def board_mode(self):
         """Preview → Board: the whole board from above, to arrange the scenes' frames."""
-        return self.preview_scope.currentIndex()==2 and len(self.scenes)>1
+        return self.preview_scope.currentIndex()==2 and bool(self.scenes)
 
     def preview_scope_changed(self):
         self.playing=False
