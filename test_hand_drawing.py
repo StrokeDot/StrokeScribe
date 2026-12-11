@@ -239,8 +239,10 @@ class Exp2Tests(unittest.TestCase):
         w = Window(); self.addCleanup(w.close)
         self.assertEqual(w.pencil_first.currentText(), 'Off')
         self.assertEqual(w.options()['pencil_first'], '')
-        # exp.72: one switch; the sketch is drawn the way the Paint mode paints
-        w.pencil_sketch.setChecked(True)
+        w.pencil_first.setCurrentText('Hand drawing — real strokes and lines')
+        self.assertEqual(w.options()['pencil_first'], 'strokes')
+        self.assertEqual(w.settings_state()['pencil_first'], 'Hand drawing — real strokes and lines')
+        # exp.72: "Same as Paint mode" follows the colour's mode
+        w.pencil_first.setCurrentText('Same as Paint mode')
         from export_job import REVEAL_BY_TEXT
         self.assertEqual(w.options()['pencil_first'], REVEAL_BY_TEXT.get(w.reveal_mode.currentText(), 'adaptive'))
-        self.assertEqual(w.settings_state()['pencil_first'], 'On')

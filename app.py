@@ -4425,8 +4425,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
                        **__import__('picture_look').DEFAULTS,
                        # Older projects: one Left-handed switch for both hands.
                        'paint_left_handed':bool(settings.get('left_handed',False))},**settings)
-        # exp.72: Pencil first is a switch now (older projects named a mode: on)
-        settings['pencil_first']='Off' if (settings.get('pencil_first') or 'Off')=='Off' else 'On'
+        if settings.get('pencil_first')=='On': settings['pencil_first']='Same as Paint mode'   # exp.72 (briefly)
         # Settings first (without a refresh storm), then the drawing.
         # The video's own settings (resolution, frame rate, formats, background) are one
         # for the whole project: switching elements keeps them (exp.100; elements could

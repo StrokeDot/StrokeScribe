@@ -18,6 +18,16 @@ MP4_BACKGROUNDS = ('white', 'dark', 'black')
 CAMERA_BY_TEXT = {'Off': 'off', 'Gentle zoom': 'gentle', 'Close-up zoom': 'close'}
 
 
+def pencil_mode(text, reveal):
+    """The pencil pass's paint mode code ('' for none) from its setting text."""
+    text = text or 'Off'
+    if text == 'Off':
+        return ''
+    if text in ('Same as Paint mode', 'On'):         # 'On': for a few hours in exp.72
+        return reveal
+    return REVEAL_BY_TEXT.get(text, '')
+
+
 def options_from_settings(s, drawing, color_image=None, hand=None, image_source=None, image_mode=None):
     """Render options for export_frames.
 
@@ -51,9 +61,8 @@ def options_from_settings(s, drawing, color_image=None, hand=None, image_source=
         brush_width=float(s.get('brush_width', .14)),
         stroke_spacing=float(s.get('stroke_spacing', .55)),
         paint_look=__import__('adaptive_hand').PAINT_LOOKS.get(s.get('paint_look') or 'Classic', 'classic'),
-        # exp.2 / exp.72 (the user: two lists of modes were confusing): the pencil sketch is drawn
-        # the way the Paint mode paints (older projects named their own mode: now the same)
-        pencil_first=reveal if (s.get('pencil_first') or 'Off') != 'Off' else '',
+        # exp.2: the pencil pass's own mode (exp.72: or "Same as Paint mode")
+        pencil_first=pencil_mode(s.get('pencil_first'), reveal),
         artwork_scale=float(s.get('artwork_size', 100)) / 100.,
         offset=(float(s.get('picture_x', 0)) / 100., float(s.get('picture_y', 0)) / 100.),
         painting_hand=None)

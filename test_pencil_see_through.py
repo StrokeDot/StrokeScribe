@@ -45,3 +45,22 @@ class PencilSeeThrough(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LooksDiffer(unittest.TestCase):
+    def test_smooth_brush_and_ink_look_different(self):
+        """exp.72 (the user: Smooth brush and Ink appearance were the same): Ink leaves many more
+        half-painted, grainy points along its edge than Smooth brush."""
+        from PIL import Image, ImageFilter
+        import adaptive_hand as ah
+        from engine import Drawing, Stroke
+        rng = np.random.default_rng(3)
+        im = Image.fromarray((rng.random((300, 450, 3)) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(8))
+        image = ah.qimage(im.convert('RGBA'))
+        d = Drawing([Stroke('o', [(0, 0), (450, 0), (450, 300), (0, 300), (0, 0)], width=2),
+                     Stroke('l', [(440, 290), (442, 290)], width=2)], (0, 0, 450, 300), [])
+        d.source_kind = 'image'; d.paint_method = 'painter'
+        plan = ah.plan_for(d, image, .14, .55)
+        part = lambda look: ((lambda a: ((a > 10) & (a < 245)).mean())(
+            np.asarray(ah._plan_alpha(plan, 'painter', look, image, .5), float)))
+        self.assertGreater(part('ink'), 2.5 * part('smooth'))

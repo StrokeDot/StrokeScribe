@@ -3801,17 +3801,16 @@ def build_workspace(w, Canvas, BRAND_ICON):
                             'Ink appearance: the paint soaks in like ink, with a ragged, grainy edge.')
     a2.addRow('Paint look',w.paint_look)
     # exp.2 (the user: "pencil first, then colour"): a pencil pass before the colour
-    # exp.72 (the user: two lists of modes were redundant): one switch; the sketch is drawn the
-    # way the Paint mode paints. The saved setting stays 'Off' / 'On' (w.pencil_first).
-    w.pencil_first=QComboBox(); w.pencil_first.addItems(['Off','On']); w.pencil_first.hide()
-    w.pencil_sketch=QCheckBox('Pencil sketch first')
-    w.pencil_sketch.setToolTip('Draw the picture in grey pencil first, the same way the Paint mode paints, '
-                               'then paint the colour over it. The sketch takes half the paint time.')
-    a2.addRow('',w.pencil_sketch)
-    w.pencil_sketch.toggled.connect(lambda on: w.pencil_first.setCurrentIndex(1 if on else 0))
-    def _pencil_shown(index):
-        w.pencil_sketch.blockSignals(True); w.pencil_sketch.setChecked(index==1); w.pencil_sketch.blockSignals(False)
-    w.pencil_first.currentIndexChanged.connect(_pencil_shown)
+    # exp.72 (the user liked a pencil pass drawn another way than the colour, e.g. Hand drawing
+    # then Painter): the pencil pass keeps its own mode; "Same as Paint mode" follows the colour's.
+    w.pencil_first=QComboBox()
+    w.pencil_first.addItems(['Off','Same as Paint mode','Hand drawing — real strokes and lines',
+                             'Painter — real parts, strokes follow the shape','Adaptive Hand Painting',
+                             'Adaptive — Short up/down strokes','Zigzag sweep','Top to bottom (rows)',
+                             'Left to right (columns)'])
+    w.pencil_first.setToolTip('Sketch the picture in grey pencil first, then paint the colour over it with the '
+                              'Paint mode. Choose how the pencil sketch is drawn; it takes half the paint time.')
+    a2.addRow('Pencil first',w.pencil_first)
     w.pencil_first.currentIndexChanged.connect(lambda *_: w.refresh())
     a2.setRowVisible(w.paint_look,False)      # exp.181: chosen in the Paint mode picker (with its preview)
     w.paint_look.currentIndexChanged.connect(lambda *_: w.refresh())

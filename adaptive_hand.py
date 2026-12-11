@@ -712,7 +712,9 @@ def _plan_build(drawing,image,brush_width,stroke_spacing,key):
 # chosen per element (Paint look). Classic: the brush's squares, as before exp.177.
 PAINT_LOOKS = {'Classic': 'classic', 'Smooth brush': 'smooth', 'Ink appearance': 'ink'}
 # look: (fade-in share of the painting, how far the paper grain pushes the edge)
-LOOK_EDGE = {'smooth': (.01, .004), 'ink': (.025, .06)}
+# exp.72 (the user: Smooth brush and Ink appearance looked the same): Smooth is a clean, soft
+# edge with no grain; Ink spreads unevenly through the paper grain, with a wide ragged edge.
+LOOK_EDGE = {'smooth': (.02, 0.), 'ink': (.07, .2)}
 SOFT_PAINT = True        # tests: False forces the classic squares
 SOFT_LIMIT = 1280        # the edge is worked out at most this many pixels across
 SOFT_FEATHER = .01       # default fade-in share (when no look is given)
