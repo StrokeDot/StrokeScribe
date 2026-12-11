@@ -3874,6 +3874,18 @@ def build_workspace(w, Canvas, BRAND_ICON):
             row.addWidget(button,1)
         return box
 
+    # exp.72 (the user): Preview: Whole video sets the hands of every element; This element sets
+    # an exception for that element only (hand_scope.py).
+    w.hand_scope_note=QLabel('Whole video: these hands are for every element.')
+    w.hand_scope_note.setObjectName('note'); w.hand_scope_note.setWordWrap(True)
+    w.hand_scope_note.setToolTip('Preview: Whole video: the hands here are for every element. Preview: '
+                                 'This element: a change here is for this element only and wins over '
+                                 'the whole video\'s setting.')
+    hand_l.addWidget(w.hand_scope_note)
+    w.hand_scope_reset=QPushButton('Use the video\'s hands')
+    w.hand_scope_reset.setToolTip('This element drops its own hand settings and follows the whole video again.')
+    w.hand_scope_reset.hide()
+    hand_l.addWidget(w.hand_scope_reset,0,Qt.AlignmentFlag.AlignLeft)
     # 1. The drawing hand: one label column, like the Animation panel.
     from ui_sections import Section
     w.section_draw_hand=Section('Drawing hand',tip='The hand that draws the lines.')

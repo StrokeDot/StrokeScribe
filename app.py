@@ -805,6 +805,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         applog._on_error.append(self.show_error)
         from studio_workspace import build_workspace
         build_workspace(self,Canvas,BRAND_ICON)
+        self.wire_hand_scope()                   # exp.72: Whole video / This element hands
         self.canvas.on_click=self.click_preview
         self.canvas.on_drag=self.drag_picture
         self.canvas.box_provider=self.overlay_box
@@ -3894,6 +3895,8 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         if getattr(self,'cameras',None):
             import copy
             data['cameras']=copy.deepcopy(self.cameras)        # exp.119: the Camera track
+        if getattr(self,'hand_general',None):
+            data['hand_general']=dict(self.hand_general)      # exp.72: the whole video's hands
         if getattr(self,'background_pieces',None):
             import copy
             data['background_pieces']=copy.deepcopy(self.background_pieces)    # exp.207: the Background row
@@ -4296,7 +4299,11 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         from scenes import scenes_from_project
         scene_list=scenes_from_project(data)
         index=max(0,min(len(scene_list)-1,int(data.get('scene_index',0) or 0)))
-        main={k:v for k,v in data.items() if k not in ('scenes','scene_index','track_flags','titles','text_hidden','cameras')}
+        main={k:v for k,v in data.items() if k not in ('scenes','scene_index','track_flags','titles','text_hidden','cameras','hand_general')}
+        import hand_scope
+        general=data.get('hand_general')
+        self.hand_general=({k:v for k,v in general.items() if k in hand_scope.HAND_KEYS}
+                           if isinstance(general,dict) else None)     # None: made from the first element
         self.text_hidden={int(t) for t in data.get('text_hidden') or ()}
         self.selected_overlays=set()
         self.track_flags={int(t):dict(f) for t,f in (data.get('track_flags') or {}).items()}
@@ -4370,6 +4377,15 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
                 self.overlays.append(dict(o,start=round(float(o.get('start',0))+starts.get(k,0.),2)))
 
     def apply_scene_state(self,data):
+        import hand_scope
+        self.hand_own=hand_scope.own_from(data.get('settings') or {},getattr(self,'hand_general',None))
+        self._hand_loading=True
+        try: return self._apply_scene_state(data)
+        finally:
+            self._hand_loading=False
+            self.show_hand_values()
+
+    def _apply_scene_state(self,data):
         from projects import drawing_from_dict, qimage_from_b64, set_widget_value
         self.playing=False
         settings_in=data.get('settings') or {}
@@ -5511,6 +5527,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         self.sync_zoom_controls()
         if self.preview_sound is not None: self.preview_sound.stop()
         if hasattr(self,'board_arrange'): self.board_arrange.setVisible(self.board_mode())
+        self.show_hand_values()                   # exp.72: the video's hands or this element's
         if self.board_mode():
             self.status.setText('Board: drag a frame to move it, mouse wheel on a frame to make it bigger or '
                                 'smaller, double-click to edit that scene. A frame inside another one: the '
@@ -7515,10 +7532,105 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         for name in ('sync_entrance_switches','update_applicable','camera_mode_changed'):
             try: getattr(self,name)()
             except Exception: pass
+        self.hand_own={}                          # exp.72: a new element follows the video's hands
+        self.show_hand_values()
+
+    # ---------------------------------------- exp.72: hands for the whole video / this element
+    def hand_scope_general(self):
+        """Preview: Whole video: the Hand panel sets the hands of the whole video."""
+        return hasattr(self,'preview_scope') and self.preview_scope.currentIndex()==1
+
+    def wire_hand_scope(self):
+        import hand_scope
+        from PySide6.QtWidgets import QAbstractSpinBox, QCheckBox, QComboBox
+        self.hand_general=None; self.hand_own={}; self._hand_loading=False
+        for name in hand_scope.HAND_KEYS:
+            widget=getattr(self,name)
+            if isinstance(widget,QCheckBox): signal=widget.toggled
+            elif isinstance(widget,QComboBox): signal=widget.currentIndexChanged
+            elif isinstance(widget,QAbstractSpinBox): signal=widget.valueChanged
+            else: continue
+            signal.connect(lambda *a,name=name: self.hand_setting_changed(name))
+        if hasattr(self,'hand_scope_reset'):
+            self.hand_scope_reset.clicked.connect(lambda checked=False: self.hand_scope_use_video())
+
+    def hand_scope_effective(self,state):
+        """settings_state(): the hands this element uses (its own, else the whole video's)."""
+        import hand_scope
+        if getattr(self,'hand_general',None) is None:
+            self.hand_general={k:state[k] for k in hand_scope.HAND_KEYS if k in state}
+        own=getattr(self,'hand_own',None) or {}
+        state.update(hand_scope.effective(self.hand_general,own,state))
+        state['hand_own']=dict(own)
+
+    def hand_setting_changed(self,name):
+        """A hand control changed: in Whole video for every element without its own setting,
+        in This element (or Board) for this element only."""
+        if getattr(self,'_hand_loading',False) or getattr(self,'_entering_scene',False): return
+        import hand_scope
+        from projects import widget_value
+        value=widget_value(getattr(self,name))
+        if getattr(self,'hand_general',None) is None:
+            self.hand_scope_effective({k:widget_value(getattr(self,k)) for k in hand_scope.HAND_KEYS})
+        if self.hand_scope_general():
+            self.hand_general[name]=value
+            for k,scene in enumerate(self.scenes):
+                state=scene.get('state')
+                if k==self.scene_index or not state or not isinstance(state.get('settings'),dict): continue
+                hand_scope.apply_to(state['settings'],self.hand_general)
+                self._scene_cache.pop(id(state),None)
+            self.__dict__.pop('_memo',None)
+        else:
+            hand_scope.set_own(self.hand_own,self.hand_general,name,value)
+        self.project_changes.mark_changed()
+        self.update_hand_scope_note()
+        self.schedule_refresh()
+
+    def show_hand_values(self):
+        """The Hand panel shows the whole video's hands (Whole video) or this element's."""
+        if not hasattr(self,'preview_scope') or getattr(self,'hand_general',None) is None:
+            self.update_hand_scope_note(); return
+        import hand_scope
+        from projects import set_widget_value, widget_value
+        current={k:widget_value(getattr(self,k)) for k in hand_scope.HAND_KEYS}
+        values=(dict(current,**self.hand_general) if self.hand_scope_general()
+                else hand_scope.effective(self.hand_general,self.hand_own,current))
+        held=self._hand_loading; self._hand_loading=True
+        try:
+            for k,v in values.items():
+                widget=getattr(self,k)
+                if widget_value(widget)==v: continue
+                set_widget_value(widget,v)          # the panel's own switches follow (no new setting)
+        finally:
+            self._hand_loading=held
+        self.update_hand_scope_note()
+
+    def hand_scope_use_video(self):
+        """This element: drop its own hand settings; it follows the whole video again."""
+        if not getattr(self,'hand_own',None): return
+        self.hand_own={}
+        self.project_changes.mark_changed()
+        self.show_hand_values()
+        self.schedule_refresh()
+
+    def update_hand_scope_note(self):
+        if not hasattr(self,'hand_scope_note'): return
+        import hand_scope
+        own=hand_scope.own_names(getattr(self,'hand_own',None) or {})
+        if self.hand_scope_general():
+            text='Whole video: these hands are for every element.'
+            if own: text+=f' This element keeps its own: {", ".join(own)}.'
+        else:
+            text=('This element: changes here are for this element only.'
+                  +(f' Its own: {", ".join(own)}.' if own else ' It follows the whole video now.'))
+        self.hand_scope_note.setText(text)
+        if hasattr(self,'hand_scope_reset'):
+            self.hand_scope_reset.setVisible(bool(own) and not self.hand_scope_general())
 
     def settings_state(self):
         from projects import widget_value
         state={name:widget_value(getattr(self,name)) for name in self.PROJECT_SETTINGS}
+        self.hand_scope_effective(state)         # exp.72: the element's own hands, else the video's
         state['audio_path']=self.audio_path
         state['paint_hand_path']=self.paint_hand_path
         state['eraser_hand_path']=getattr(self,'eraser_hand_path',None)       # exp.192
