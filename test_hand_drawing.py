@@ -217,9 +217,10 @@ class Exp2Tests(unittest.TestCase):
         apply_pencil(d, 'strokes')
         plan = plan_for(d, image, .1, .5)
         self.assertIsNotNone(plan.pencil)
-        self.assertAlmostEqual(plan.split / plan.total, .5, places=3)
-        self.assertEqual(pencil_passes(plan, .49 * .98)[1], 0.)        # colour waits for the pencil
-        self.assertAlmostEqual(pencil_passes(plan, .5 * .98)[0], .98, places=3)
+        third = 1 / 3                                                   # exp.72: a third of the time
+        self.assertAlmostEqual(plan.split / plan.total, third, places=3)
+        self.assertEqual(pencil_passes(plan, (third - .01) * .98)[1], 0.)   # colour waits for the pencil
+        self.assertAlmostEqual(pencil_passes(plan, third * .98)[0], .98, places=3)
         ends = [s.end for s in plan.segments]
         self.assertEqual(ends, sorted(ends))                           # one continuous route
         for a, b in zip(plan.segments, plan.segments[1:]):

@@ -62,7 +62,8 @@ def options_from_settings(s, drawing, color_image=None, hand=None, image_source=
         stroke_spacing=float(s.get('stroke_spacing', .55)),
         paint_look=__import__('adaptive_hand').PAINT_LOOKS.get(s.get('paint_look') or 'Classic', 'classic'),
         # exp.2: the pencil pass's own mode (exp.72: or "Same as Paint mode")
-        pencil_first=pencil_mode(s.get('pencil_first'), reveal),
+        pencil_first=pencil_mode(s.get('pencil_first'), reveal) + (
+            '+' + REVEAL_BY_TEXT.get(s.get('paint_finish'), '') if (s.get('paint_finish') or 'Off') != 'Off' else ''),
         artwork_scale=float(s.get('artwork_size', 100)) / 100.,
         offset=(float(s.get('picture_x', 0)) / 100., float(s.get('picture_y', 0)) / 100.),
         painting_hand=None)

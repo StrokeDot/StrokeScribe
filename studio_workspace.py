@@ -3812,6 +3812,13 @@ def build_workspace(w, Canvas, BRAND_ICON):
                               'Paint mode. Choose how the pencil sketch is drawn; it takes half the paint time.')
     a2.addRow('Pencil first',w.pencil_first)
     w.pencil_first.currentIndexChanged.connect(lambda *_: w.refresh())
+    # exp.72 (the user: "finish the colouring with the zigzag"): a finishing sweep
+    w.paint_finish=QComboBox()
+    w.paint_finish.addItems(['Off','Zigzag sweep','Top to bottom (rows)','Left to right (columns)'])
+    w.paint_finish.setToolTip('The colour is laid in lighter first; then the hand sweeps over the whole picture '
+                              'this way and brings it to full colour. It takes the last third of the paint time.')
+    a2.addRow('Finish with',w.paint_finish)
+    w.paint_finish.currentIndexChanged.connect(lambda *_: w.refresh())
     a2.setRowVisible(w.paint_look,False)      # exp.181: chosen in the Paint mode picker (with its preview)
     w.paint_look.currentIndexChanged.connect(lambda *_: w.refresh())
     def _show_look(*_):

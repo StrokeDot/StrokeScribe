@@ -1305,7 +1305,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             # historical full-opacity, no-cleanup defaults when switching.
             for name,default in (('artwork_opacity',100),('paper_cleanup',False),
                                  ('paper_tolerance',22),('paper_softness',8),('move_hand',False),
-                                 ('entrance_part','The whole picture'),('paint_look','Classic'),('pencil_first','Off'),
+                                 ('entrance_part','The whole picture'),('paint_look','Classic'),('pencil_first','Off'),('paint_finish','Off'),
                                  ('loop_style','None'),
                                  *__import__('picture_look').DEFAULTS.items()):
                 if name not in settings:
@@ -3868,7 +3868,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         self.refresh()
 
     # ------------------------------------------------------------ projects
-    PROJECT_SETTINGS=('loop_style','eraser_hand_on','eraser_hand','eraser_hand_size','paint_look','pencil_first','duration','speed','thickness','artwork_size','picture_x','picture_y','reveal_mode','blend_mode','artwork_opacity','paper_cleanup','paper_tolerance','paper_softness','color_fade',
+    PROJECT_SETTINGS=('loop_style','eraser_hand_on','eraser_hand','eraser_hand_size','paint_look','pencil_first','paint_finish','duration','speed','thickness','artwork_size','picture_x','picture_y','reveal_mode','blend_mode','artwork_opacity','paper_cleanup','paper_tolerance','paper_softness','color_fade',
                       'image_duration','image_animation','brush_width','stroke_spacing','color_hold',
                       'use_color','preserve_colors','showhand','left_handed','paint_left_handed','entrance','entrance_part','pause_after','show_paint_hand','handsize','ax','ay',
                       'res','fps','webm','webm_quality','mov','mp4','mp4_background','keep_png',
@@ -4416,6 +4416,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
                        'move_hand':False,'entrance_part':'The whole picture',
                        'paint_look':'Classic',          # exp.180: Paint look (older projects: Classic)
                        'pencil_first':'Off',            # exp.2: no pencil pass (older projects)
+                       'paint_finish':'Off',            # exp.72: no finishing sweep (older projects)
                        'loop_style':'None',             # exp.16: no Loop (older projects)
                        'eraser_hand':'Built-in eraser','eraser_hand_size':45.,'eraser_hand_on':True,   # exp.192/195
                        # exp.115: the element's own camera (older projects: none).

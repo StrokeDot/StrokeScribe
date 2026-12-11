@@ -580,63 +580,102 @@ def plan_for(drawing,image,brush_width=.14,stroke_spacing=.55):
 # (a gray version of the picture, drawn by Hand drawing or another mode), then painted in colour
 # by its paint mode over the pencil. Both passes are one plan, so the hand, the sound and the
 # camera simply follow it; the colour covers the pencil exactly where it is painted.
-PENCIL_SHARE=.5          # of the paint time, for the pencil pass
+PENCIL_SHARE=1/3        # exp.72 (the user: "so slow… like a double"): a third of the paint time
+FINISH_SHARE=1/3        # exp.72: the finishing sweep: the last third of the paint time
+FINISH_STRENGTH=.6      # exp.72: with a finishing sweep the colour pass lays the colour in at 60%
 
 
 PENCIL_METHODS=('adaptive','zigzag','rows','columns','short_zigzag','painter','strokes')
+FINISH_METHODS=('zigzag','rows','columns')
 
 
 def apply_pencil(drawing,value):
-    """Sets an element's pencil pass from its option: a paint mode code ('strokes'...), or ''
-    for none."""
-    value=value if value in PENCIL_METHODS else ''
-    drawing.pencil_first=bool(value)
-    drawing.pencil_method=value or 'strokes'
+    """Sets an element's extra passes from its option: '<pencil>' or '<pencil>+<finish>' (exp.72:
+    '+rows' is a finishing sweep without a pencil pass); each a paint mode code, '' for none."""
+    pencil,_,finish=str(value or '').partition('+')
+    pencil=pencil if pencil in PENCIL_METHODS else ''
+    drawing.pencil_first=bool(pencil)
+    drawing.pencil_method=pencil or 'strokes'
+    drawing.finish_method=finish if finish in FINISH_METHODS else ''
 
 
 def pencil_key(drawing):
-    if not getattr(drawing,'pencil_first',False): return None
-    return (getattr(drawing,'pencil_method','strokes') or 'strokes',
-            float(getattr(drawing,'pencil_share',PENCIL_SHARE) or PENCIL_SHARE))
+    """None without extra passes, else what the passes depend on (part of the plan's key)."""
+    pencil=getattr(drawing,'pencil_first',False)
+    finish=getattr(drawing,'finish_method','') or ''
+    if not pencil and not finish: return None
+    key=((getattr(drawing,'pencil_method','strokes') or 'strokes') if pencil else '',
+         float(getattr(drawing,'pencil_share',PENCIL_SHARE) or PENCIL_SHARE))
+    return key+((finish,FINISH_SHARE) if finish else ())
 
 
 def _pencil_plan(drawing,image,brush_width,stroke_spacing):
-    """The pencil pass, then the colour pass, as one plan (.pencil / .colour keep the passes)."""
+    """The pencil pass, the colour pass and the finishing sweep (those that are on) as one plan
+    (.pencil / .colour / .finish keep the passes; .split / .finish_start where they meet)."""
     import copy
-    method,share=pencil_key(drawing)
-    share=min(.85,max(.15,share))
-    passes=[]
-    for paint_method in (method,getattr(drawing,'paint_method','adaptive') or 'adaptive'):
+    pencil_on=getattr(drawing,'pencil_first',False)
+    finish_method=getattr(drawing,'finish_method','') or ''
+    colour_method=getattr(drawing,'paint_method','adaptive') or 'adaptive'
+
+    def one(method):
         part=copy.copy(drawing)          # the element is not touched (the window may read it now)
-        part.pencil_first=False; part.paint_method=paint_method
-        passes.append((plan_for(part,image,brush_width,stroke_spacing),paint_method))
-    (pencil,pencil_method),(colour,colour_method)=passes
-    scale=share/(1.-share)*max(1e-9,colour.total)/max(1e-9,pencil.total)
-    segments=[Segment(a.a,a.b,a.radius,a.region,a.painting,a.start*scale,a.end*scale) for a in pencil.segments]
-    split=pencil.total*scale
-    if pencil.size!=colour.size:         # (the same picture: the grids match; else the colour's grid)
-        segments=[Segment((a.a[0]*colour.size[0]/pencil.size[0],a.a[1]*colour.size[1]/pencil.size[1]),
-                          (a.b[0]*colour.size[0]/pencil.size[0],a.b[1]*colour.size[1]/pencil.size[1]),
-                          a.radius,a.region,a.painting,a.start,a.end) for a in segments]
-    if colour.segments:                  # the hand goes on to where the colour starts
-        end=segments[-1].b if segments else colour.origin
-        segments.append(Segment(end,colour.segments[0].a,1.,0,False,split,split))
-    segments+=[Segment(a.a,a.b,a.radius,a.region,a.painting,a.start+split,a.end+split) for a in colour.segments]
+        part.pencil_first=False; part.finish_method=''; part.paint_method=method
+        return plan_for(part,image,brush_width,stroke_spacing)
+    colour=one(colour_method)
+    share_p=min(.6,max(.15,float(getattr(drawing,'pencil_share',PENCIL_SHARE) or PENCIL_SHARE))) if pencil_on else 0.
+    share_f=FINISH_SHARE if finish_method else 0.
+    total=colour.total/max(.2,1.-share_p-share_f)        # the colour keeps its own clock
+
+    def fitted(plan,start,length):
+        """plan's segments moved to start and stretched to length, on the colour's grid."""
+        k=length/max(1e-9,plan.total)
+        sx,sy=colour.size[0]/plan.size[0],colour.size[1]/plan.size[1]
+        return [Segment((a.a[0]*sx,a.a[1]*sy),(a.b[0]*sx,a.b[1]*sy),a.radius,a.region,a.painting,
+                        start+a.start*k,start+a.end*k) for a in plan.segments]
+
+    def bridge(segments,start_point,at):
+        """the hand goes on to where the next pass starts"""
+        end=segments[-1].b if segments else start_point
+        return Segment(end,start_point,1.,0,False,at,at)
+
+    pencil=one(getattr(drawing,'pencil_method','strokes') or 'strokes') if pencil_on else None
+    split=share_p*total
+    segments=fitted(pencil,0.,split) if pencil is not None else []
+    if colour.segments:
+        if segments: segments.append(bridge(segments,colour.segments[0].a,split))
+        segments+=[Segment(a.a,a.b,a.radius,a.region,a.painting,a.start+split,a.end+split) for a in colour.segments]
+    finish=one(finish_method) if finish_method else None
+    finish_start=split+colour.total
+    if finish is not None:
+        later=fitted(finish,finish_start,total-finish_start)
+        if later:
+            if segments: segments.append(bridge(segments,later[0].a,finish_start))
+            segments+=later
     arrival=[c+split if math.isfinite(c) else c for c in colour.arrival]
     plan=PaintPlan(colour.size,colour.labels,segments,[a.end for a in segments],arrival,
-                   pencil.origin,split+colour.total,list(colour.warnings),colour.region_count)
-    plan.pencil,plan.pencil_method,plan.colour,plan.colour_method,plan.split=\
-        pencil,pencil_method,colour,colour_method,split
+                   (pencil.origin if pencil is not None else colour.origin),total,
+                   list(colour.warnings),colour.region_count)
+    plan.pencil,plan.pencil_method=pencil,(getattr(drawing,'pencil_method','strokes') if pencil is not None else None)
+    plan.colour,plan.colour_method,plan.split=colour,colour_method,split
+    plan.finish,plan.finish_method,plan.finish_start=finish,(finish_method or None),finish_start
     return plan
 
 
-def pencil_passes(plan,progress):
-    """(pencil progress, colour progress) of a pencil-first plan at progress (each 0..1, the
-    passes' own .98 = done)."""
+def plan_passes(plan,progress):
+    """(pencil, colour, finish) progress of a plan with extra passes at progress (each 0..1,
+    the passes' own .98 = done; 1 / 0 for a pass that is not there)."""
     clock=max(0.,min(1.,float(progress)))/.98*plan.total
-    first=min(1.,clock/max(1e-9,plan.split))*.98
+    first=min(1.,clock/max(1e-9,plan.split))*.98 if getattr(plan,'pencil',None) is not None else 1.
     second=min(1.,max(0.,clock-plan.split)/max(1e-9,plan.colour.total)*.98)
-    return first,second
+    third=0.
+    if getattr(plan,'finish',None) is not None:
+        third=min(1.,max(0.,clock-plan.finish_start)/max(1e-9,plan.total-plan.finish_start)*.98)
+    return first,second,third
+
+
+def pencil_passes(plan,progress):
+    """(pencil progress, colour progress) of a pencil-first plan (see plan_passes)."""
+    return plan_passes(plan,progress)[:2]
 
 
 def _plan_for(key,drawing,image,brush_width,stroke_spacing):
@@ -851,8 +890,16 @@ def _plan_alpha(plan,method,look,image,progress):
 def adaptive_paint_mask(drawing,image,width,height,rect,progress,brush_width,stroke_spacing=.55):
     plan=plan_for(drawing,image,brush_width,stroke_spacing)
     look=getattr(drawing,'paint_look','classic') or 'classic'
-    if getattr(plan,'pencil',None) is not None:          # exp.2: the colour pass of pencil-first
-        alpha=_plan_alpha(plan.colour,plan.colour_method,look,image,pencil_passes(plan,progress)[1])
+    if getattr(plan,'colour',None) is not None:          # exp.2: the colour pass of pencil-first
+        _,second,third=plan_passes(plan,progress)
+        alpha=_plan_alpha(plan.colour,plan.colour_method,look,image,second)
+        if getattr(plan,'finish',None) is not None:
+            # exp.72 (the user): the colour pass lays the colour in lighter; the finishing sweep
+            # passes over the whole picture and brings it to full colour
+            sweep=_plan_alpha(plan.finish,plan.finish_method,look,image,third)
+            if sweep.size!=alpha.size: sweep=sweep.resize(alpha.size,Image.Resampling.BILINEAR)
+            a=np.asarray(alpha,np.float32)*FINISH_STRENGTH+np.asarray(sweep,np.float32)*(1.-FINISH_STRENGTH)
+            alpha=Image.fromarray(a.clip(0,255).astype(np.uint8),'L')
     else:
         alpha=_plan_alpha(plan,getattr(drawing,'paint_method','adaptive'),look,image,progress)
     small=Image.new('RGBA',alpha.size,(255,255,255,0)); small.putalpha(alpha)
