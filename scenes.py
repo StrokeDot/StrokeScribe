@@ -494,11 +494,13 @@ def _resting_options(lay, elements, seconds, hidden=()):
 
 
 def export_timeline(scenes, folder, settings, hand=None, progress=lambda i, n: None, interrupted=lambda: False,
-                    titles=None, cameras=None, span=None):
+                    titles=None, cameras=None, span=None, piece=None, canvas=1., sound=True):
     """The whole video when elements are on tracks: every frame is one moment of the
     timeline (timeline_render.compose), at the export size. The sounds of each element
     start with it; voiceovers too. `span` (start, end) in seconds: only that part of the
-    video (exp.25: Export selected clip / range, like Filmora); it starts at its frame 0."""
+    video (exp.25: Export selected clip / range, like Filmora); it starts at its frame 0.
+    piece, canvas (SPEC-002, separate_export.py): only this part (timeline_render._page), on a
+    picture `canvas` times bigger than the video; sound: with the sounds."""
     import board
     import timeline_render
     from export_job import encode_outputs, formats_from_settings
@@ -521,6 +523,8 @@ def export_timeline(scenes, folder, settings, hand=None, progress=lambda i, n: N
     elements = []
     for p in prepared:
         options = {k: v for k, v in p['options'].items() if k not in ('audio', 'fps', 'workers')}
+        if piece is not None:
+            options.update(layers='all', _canvas=canvas)
         # compose_frame takes the hand size relative to the scaled artwork (like the preview).
         options['hand_scale'] = float(options.get('hand_scale', .18)) / max(.25, float(options.get('artwork_scale', 1.)))
         zoom = float(options.get('camera_zoom', 1.) or 1.)
@@ -565,8 +569,9 @@ def export_timeline(scenes, folder, settings, hand=None, progress=lambda i, n: N
     import time as _time
     began = _time.perf_counter()
     formats = formats_from_settings(settings)
+    out_w, out_h = (width, height) if piece is None else (round(width * canvas), round(height * canvas))
     import stream_encode
-    stream = stream_encode.WebmStream.start(folder, fps, width, height, formats['webm_quality']) \
+    stream = stream_encode.WebmStream.start(folder, fps, out_w, out_h, formats['webm_quality']) \
         if stream_encode.wanted(formats) else None          # exp.26: the WebM made meanwhile
     pngs = stream is None or formats['keep_png'] or formats['mov'] or formats['mp4']
     writer = FrameWriter(stream=stream, png=pngs)  # exp.125: PNGs saved on other threads
@@ -578,19 +583,19 @@ def export_timeline(scenes, folder, settings, hand=None, progress=lambda i, n: N
                             top=active[-1][0] if active else -1)
         return state
 
-    def resting(sec, state):
+    def resting(sec, state, width=width, height=height, scale=1.):
         """(options, place) of the hand waiting in its corner at `sec` (exp.143), or None."""
         rest = _resting_options(lay, elements, sec, hidden)
         if rest is None:
             return None
-        place = timeline_render.page_place(world, lay, state, elements, width, height)   # exp.161: on the page
+        place = timeline_render.page_place(world, lay, state, elements, width, height, scale)   # exp.161: on the page
         if rest.get('_flow_next') and not rest.get('hand_link_out'):
             # exp.225: between two hands that flow into each other: where the way back ended
             from frame_render import flow_rest_spot
             spot = flow_rest_spot(dict(rest, _hand_view=timeline_render.hand_camera_zoom(
-                world, lay, state, elements, [c for c in cameras or () if c.get('hand_fixed')], sec)),
+                world, lay, state, elements, [c for c in cameras or () if c.get('hand_fixed')], sec) / scale),
                 width, height, timeline_render.element_place(world, lay, state, elements,
-                                                             rest.get('_rest_k', 0), width, height),
+                                                             rest.get('_rest_k', 0), width, height, scale),
                 place, sec)
             if spot is not None and place is not None:
                 rest = dict(rest, _wait_tip=((spot[0] - place[0]) / max(1., place[2]),
@@ -600,13 +605,13 @@ def export_timeline(scenes, folder, settings, hand=None, progress=lambda i, n: N
             rest = dict(rest, _hand_moves=camera_clips.hand_moves(
                 list(cameras or ()) + parks, export_hand_starts(scenes, lay, settings)))   # exp.224/236
         rest = dict(rest, _hand_view=timeline_render.hand_camera_zoom(               # exp.223
-            world, lay, state, elements, [c for c in cameras or () if c.get('hand_fixed')], sec))
+            world, lay, state, elements, [c for c in cameras or () if c.get('hand_fixed')], sec) / scale)
         for weight, start in camera_clips.fixed_hand_weight(cameras or (), sec):     # exp.222
             place = camera_clips.blend_place(place, timeline_render.page_place(
-                world, lay, state_at(lay, start), elements, width, height), weight)
+                world, lay, state_at(lay, start), elements, width, height, scale), weight)
         if rest.get('_wait_k') is not None:      # exp.216: a linked hand waits on its page
             rest = dict(rest, _spot_place=timeline_render.element_place(
-                world, lay, state, elements, rest['_wait_k'], width, height))
+                world, lay, state, elements, rest['_wait_k'], width, height, scale))
         import stickers
         rest = dict(rest, _sticker_busy=stickers.busy_spans(titles))          # exp.29
         return rest, place
@@ -624,12 +629,20 @@ def export_timeline(scenes, folder, settings, hand=None, progress=lambda i, n: N
             seen_at[sec] = found is not None and hand_seen(paint_rest_hand(blank, found[0], sec, found[1]))
         return seen_at[sec]
 
+    still, still_key = None, None
     try:
         for n in range(total):
             i = first + n                       # the moment of the video (frames are numbered from 0)
             state = state_of(i / fps)
-            image = timeline_render.compose(world, lay, state, elements, width, height, titles=titles, seconds=i / fps)
-            found = resting(i / fps, state)
+            if piece is None:
+                image = timeline_render.compose(world, lay, state, elements, width, height, titles=titles, seconds=i / fps)
+            else:
+                key = timeline_render.still_key(world, lay, state, elements, piece, titles, i / fps)
+                if key is None or key != still_key:     # a finished picture the camera rests on: drawn once
+                    still = timeline_render.compose_piece(world, lay, state, elements, out_w, out_h, canvas, piece,
+                                                          titles=titles, seconds=i / fps)
+                image, still_key = still, key
+            found = resting(i / fps, state, out_w, out_h, canvas) if piece in (None, 'hand') else None
             if found is not None:                     # exp.143: the hand waiting in its corner
                 from frame_render import paint_rest_hand
                 rest, place = found
@@ -652,14 +665,14 @@ def export_timeline(scenes, folder, settings, hand=None, progress=lambda i, n: N
     seconds = total / fps
     begin = first / fps
     (folder / 'sequence.json').write_text(json.dumps(dict(
-        width=width, height=height, fps=fps, frames=total, duration=seconds,
+        width=out_w, height=out_h, fps=fps, frames=total, duration=seconds,
         **(dict(from_seconds=round(begin, 3)) if first else {}),
         scenes=[dict(first_frame=round(it.start * fps) - first, frames=round(it.length * fps), track=it.track,
                      board_frame=dict(zip(('cx', 'cy', 'w'), prepared[it.k]['frame'])))
                 for it in lay.items]), indent=2))
     effects = formats['sound_volume']
     audio = None
-    if effects is not None or any(p['options'].get('audio') for p in prepared):
+    if sound and (effects is not None or any(p['options'].get('audio') for p in prepared)):
         progress(0, 0)
         track = np.zeros((round(seconds * RATE) + 1, 2), np.int32)
         if effects is not None:

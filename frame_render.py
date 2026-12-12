@@ -1372,6 +1372,14 @@ def hand_motion_at(options, seconds, home, place, size):
     return _motion_state(options, seconds, home, place, size)[0]
 
 
+def video_box(options, width, height):
+    """SPEC-002: (x, y, w, h) of the video's picture on this frame: all of it, except in Export
+    separately, whose frames are `_canvas` times bigger with the video in the middle."""
+    z = float(options.get('_canvas') or 1.)
+    w, h = float(width) / z, float(height) / z
+    return (float(width) - w) / 2., (float(height) - h) / 2., w, h
+
+
 def _motion_state(options, seconds, home, place, size):
     """exp.224/231 (the user: put the hand wherever I want): where the waiting hand's pen is at
     `seconds` because of the Hand motion clips: during a clip it goes from where it was through
@@ -1397,7 +1405,8 @@ def _motion_state(options, seconds, home, place, size):
         if m.get('screen'):
             # exp.51: a sticker's Free ending is kept in shares of the screen (its own page is not
             # the element's page; the user: the hand jumped to the middle after the sticker)
-            pts = [(float(x) * float(size[0]), float(y) * float(size[1])) for x, y in m['path']]
+            vx, vy, vw, vh = video_box(options, *size)
+            pts = [(vx + float(x) * vw, vy + float(y) * vh) for x, y in m['path']]
         else:
             pts = [(px + float(x) * pw, py + float(y) * ph) for x, y in m['path']]
         back = m.get('back', True) is not False
@@ -1571,7 +1580,7 @@ def _paint_move_hand(frame, spec, tip, shown, options):
     from PySide6.QtGui import QPainter
     import move_in
     image = spec['image']
-    hw = max(1., float(spec.get('share', .35)) * frame.width())
+    hw = max(1., float(spec.get('share', .35)) * frame.width() / float(options.get('_canvas') or 1.))
     hh = hw * image.height() / max(1, image.width())
     out = frame.copy()
     painter = QPainter(out)
@@ -1869,7 +1878,8 @@ def paint_hand_spec(frame, spec, options, place=None):
         start = options.get('_free_start') if phase == 'in' and (outside or options.get('_free_begin')) else None
         if start is not None:
             # exp.40 (the user): a hand coming from outside the picture starts where it was put
-            home = (float(start[0]) * W, float(start[1]) * H)
+            vx, vy, vw, vh = video_box(options, W, H)
+            home = (vx + float(start[0]) * vw, vy + float(start[1]) * vh)
         elif outside and free is None:
             # exp.40 (the user: it came from too far away, too fast): a hand whose spot is outside
             # the picture (a corner the camera's zoom left behind, a Hand motion that left the
@@ -1894,7 +1904,7 @@ def paint_hand_spec(frame, spec, options, place=None):
                            place=place,                 # exp.38: the element's picture on the screen
                            outside=outside)             # exp.40: its own spot is outside the picture
         image, anchor, ratio = hand, (float(own[0]), float(own[1])), 1.
-        tilt = glide_tilt(a, b, p, style, W * float(options.get('hand_scale', .18)), (W / 2., H / 2.), bend, keys)
+        tilt = glide_tilt(a, b, p, style, W / float(options.get('_canvas') or 1.) * float(options.get('hand_scale', .18)), (W / 2., H / 2.), bend, keys)
         if before:
             # exp.214: from the waiting hand (its size and grip) to its own, along the way
             near = max(0., min(1., _glide_ease(p, style)))

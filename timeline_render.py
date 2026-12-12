@@ -190,6 +190,47 @@ def compose(world, lay, state, elements, width, height, titles=None, seconds=Non
                  hand_view=1. / max(1., float(view_scale)))
 
 
+def compose_piece(world, lay, state, elements, width, height, scale, piece, titles=None, seconds=None):
+    """SPEC-002 (the user: each part apart for Filmora, the hand with its whole sleeve): one part of
+    the video (see _page) on a frame `scale` times bigger than the video, the video's picture in
+    its middle at its own size. width, height: of the bigger frame."""
+    import board
+    import eraser_clips
+    from scenes import transition_frame
+    erasers = eraser_clips.at(titles, elements, seconds)
+    glides = eraser_clips.glides(titles, elements, seconds)
+    titles = [o for o in titles or () if o.get('kind') != 'eraser']
+
+    def wide(v):
+        return (v[0], v[1], v[2] * scale)
+
+    if state.kind == 'move' and state.move < len(elements) - 1 and \
+            elements[state.move].get('transition', 'Camera move') in board.SCREEN_KINDS:
+        k = state.move
+        views = getattr(world, 'views', world.frames)
+        a, b = (_page(world, lay, state, elements, wide(views[j]), width, height, erasers=erasers, glides=glides,
+                      hand_view=1. / scale, piece=piece) for j in (k, k + 1))
+        out = transition_frame(a, b, elements[k]['transition'], state.t)
+        if isinstance(piece, int):
+            return out
+        # (as in compose: on the video's picture, not on their pages)
+        return paint_texts(out, titles, seconds, [views[k]] * len(views), world.place, wide(views[k]), piece, 1. / scale)
+    view_fn = lambda st, plain=False: wide(plain_view(world, st) if plain else view_of(world, lay, st, elements))
+    return _page(world, lay, state, elements, view_fn(state), width, height, titles, seconds, view_fn, erasers, glides,
+                 hand_view=1. / scale, piece=piece)
+
+
+def still_key(world, lay, state, elements, piece, titles, seconds):
+    """SPEC-002: the same for two moments when an element apart looks the same in both (it is
+    finished, or not there yet, and the camera has not moved); None: it has to be drawn."""
+    import eraser_clips
+    if not isinstance(piece, int) or state.kind == 'move' or elements[piece]['options'].get('loop') \
+            or elements[piece]['options'].get('follow_fold') or piece in dict(state.active) \
+            or piece in eraser_clips.at(titles, elements, seconds):
+        return None
+    return piece in state.finished, tuple(view_of(world, lay, state, elements))
+
+
 def page_of(lay, seconds):
     """exp.123: the page a text belongs to: the page the camera shows when it starts."""
     from timeline_model import state_at
@@ -201,10 +242,17 @@ def page_of(lay, seconds):
     return min(st.move + 1, len(lay.items) - 1)
 
 
-def paint_texts(out, items, seconds, frames=None, place=None, view=None):
+def paint_texts(out, items, seconds, frames=None, place=None, view=None, piece=None, hand_view=1.):
     """exp.123: texts live on their page like the drawings: each is drawn where its page is
-    in this view (so the camera moves and zooms past it). Without a view: on the screen."""
+    in this view (so the camera moves and zooms past it). Without a view: on the screen.
+    piece (SPEC-002): 'texts': without any hand; 'hand': only the hands."""
     import overlays
+    if piece is not None and items:
+        import rest_hands as _rest
+        if piece == 'texts':
+            items = [o for o in items if not _rest.is_rest_hand(o)]
+        else:
+            items = [o for o in items if _rest.is_rest_hand(o) or o.get('kind') == 'sticker']
     if not items or seconds is None:
         return out
     shown = [o for o in items if overlays.on_screen(o, seconds)]     # exp.29: a sticker's hand too
@@ -239,6 +287,8 @@ def paint_texts(out, items, seconds, frames=None, place=None, view=None):
             else:
                 runs.append((rest, [o]))
         for rest, run in runs:
+            if piece == 'hand' and not rest:
+                continue                             # SPEC-002: only the hand drawing it, below
             if rest:
                 overlays.paint(out, run, seconds, hands=False, size=(w, h),
                                transform=QTransform(rw / w, 0, 0, rh / h, x, y))
@@ -250,15 +300,15 @@ def paint_texts(out, items, seconds, frames=None, place=None, view=None):
             painter.drawImage(QRectF(x, y, rw, rh), layer)
             painter.end()
         hands.append((group, (lambda px, py, x=x, y=y, rw=rw, rh=rh: (x + px * rw / w, y + py * rh / h))))
-    for group, to_screen in hands:          # exp.30: the camera zooms the page, not the hand
-        overlays.paint_hands(out, group, seconds, (w, h), to_screen)
+    for group, to_screen in hands if piece != 'texts' else ():      # exp.30: the camera zooms the page, not the hand
+        overlays.paint_hands(out, group, seconds, (w, h), to_screen, hand_view)
     return out
 
 
-def _texts(out, items, seconds, world=None, view=None):
+def _texts(out, items, seconds, world=None, view=None, piece=None, hand_view=1.):
     if world is None:
         return paint_texts(out, items, seconds)
-    return paint_texts(out, items, seconds, world.frames, world.place, view)
+    return paint_texts(out, items, seconds, world.frames, world.place, view, piece, hand_view)
 
 
 def _hand_element(state, elements, tracks):
@@ -341,7 +391,7 @@ def _erase_plan(world, el, k, item, opts):
     return found
 
 
-def _glide_tool(world, elements, glides, view, out, width, height):
+def _glide_tool(world, elements, glides, view, out, width, height, hand_view=1.):
     """exp.197 (the user): the eraser hand comes in from the bottom on its own side (the left
     hand from the bottom left) to its first rub, and after the last one goes back the same way."""
     import eraser
@@ -361,7 +411,7 @@ def _glide_tool(world, elements, glides, view, out, width, height):
         if point is None:
             continue
         spot = (x + point[0] * w / hold.width(), y + point[1] * h / hold.height())
-        size = float(tool.get('width', .18)) * float(el['options'].get('_hand_zoom', 1.))
+        size = float(tool.get('width', .18)) * float(el['options'].get('_hand_zoom', 1.)) * hand_view
         th = size * width * tool['image'].height() / max(1, tool['image'].width())
         side = eraser_clips.side_of(el['options'], item)
         away = (width * (.12 if side == 'left' else .88), height + th * (1 - tool.get('anchor', (0, 0))[1]) + 8)
@@ -372,7 +422,7 @@ def _glide_tool(world, elements, glides, view, out, width, height):
     return out
 
 
-def _erasing(world, elements, erasers, view, out, width, height, state, glides=None):
+def _erasing(world, elements, erasers, view, out, width, height, state, glides=None, piece=None, hand_view=1.):
     """exp.186: the elements Eraser clips are rubbing out (gone once their clip is over), with
     the eraser on them. exp.190 (the user: every click lagged): the eraser's route is planned
     once per element and kept (the element's own key), not again each time the preview is
@@ -384,11 +434,13 @@ def _erasing(world, elements, erasers, view, out, width, height, state, glides=N
         if p >= 1. or (k not in state.finished and k not in dict(state.active)):
             continue
         x, y, w, h = world.place(world.frames[k], view, width, height)
-        if w < 2 or x > width or y > height or x + w < 0 or y + h < 0:
-            continue
+        if w < 2 or x > width or y > height or x + w < 0 or y + h < 0 or piece not in (None, 'hand', k):
+            continue                                  # SPEC-002: each element apart, the eraser with the hand
         el = elements[k]
         q = eraser_clips.WORK_WIDTH
         effect = eraser_clips.effect_of(item)
+        if effect is not None and piece == 'hand':
+            continue
         if effect is not None:
             # exp.192: a way out with an effect (fade, pop, zoom, spin, move out): no eraser
             from frame_render import effect_frame, EXITS
@@ -403,24 +455,28 @@ def _erasing(world, elements, erasers, view, out, width, height, state, glides=N
         frame = eraser.erase_frame(hold, plan, p)
         frame = frame.copy() if frame is hold else frame
         point, _ = plan.state(p)
-        out = world.put(out, frame, world.frames[k], view, el['options'].get('blend_mode', 'Normal'),
-                        el['options'].get('artwork_opacity', 100),
+        if piece != 'hand':
+            out = world.put(out, frame, world.frames[k], view, el['options'].get('blend_mode', 'Normal'),
+                            el['options'].get('artwork_opacity', 100),
                             fold=bool(el['options'].get('follow_fold')))
-        if point is not None:
+        if point is not None and piece in (None, 'hand'):
             # exp.190: the eraser (or eraser hand) on the screen, at its own size, so an arm
             # can reach past the picture's edge (it was cut off at the edge of the page)
             spot = (x + point[0] * w / hold.width(), y + point[1] * h / hold.height())
             out = out.copy() if out is not None else out
             out = eraser.draw_eraser(out, spot, tool.get('image'), tool.get('anchor', eraser.ERASER_TIP),
-                                     float(tool.get('width', .18)) * float(el['options'].get('_hand_zoom', 1.)))
+                                     float(tool.get('width', .18)) * float(el['options'].get('_hand_zoom', 1.)) * hand_view)
     return out
 
 
 def _page(world, lay, state, elements, view, width, height, titles=None, seconds=None, view_fn=None, erasers=None,
-          glides=None, hand_view=1., hand_out=None):
+          glides=None, hand_view=1., hand_out=None, piece=None):
     """hand_out (exp.246): a list; the hand is drawn on its own layer appended to it (to be
-    put over other pictures by the caller) instead of into the page."""
+    put over other pictures by the caller) instead of into the page.
+    piece (SPEC-002, Export separately): only element `piece` (its number), only 'hand' (every
+    hand and eraser) or only 'texts' (texts, pictures on top, stickers)."""
     erasers = erasers or {}
+    alone = isinstance(piece, int)
     # exp.247 (the user: "if something is above, every aspect of the element has to be under
     # that"; a finished picture went over a higher track's picture, a picture being drawn came
     # over the pictures of higher tracks and went back under when done): ONE order for
@@ -429,7 +485,16 @@ def _page(world, lay, state, elements, view, width, height, titles=None, seconds
     order = {it.k: (it.track, it.k) for it in lay.items}
     art_off = {k for k, el in enumerate(elements) if el['options'].get('art_off')}
     out = world.view(view, width, height, upto=len(elements), skip=set(range(len(elements))))
-    out = _erasing(world, elements, erasers, view, out, width, height, state, glides)
+    if piece != 'texts':
+        out = _erasing(world, elements, erasers, view, out, width, height, state, glides, piece,
+                       hand_view if piece == 'hand' else 1.)
+    beneath = None                     # SPEC-002: the pages under an element that follows their fold
+    if alone and elements[piece]['options'].get('follow_fold') and piece not in erasers:
+        from dataclasses import replace as _replace
+        below = lambda j: order.get(j, (0, j)) < order.get(piece, (0, piece))
+        beneath = _page(world, lay, _replace(state, active=[(j, f) for j, f in state.active if below(j)],
+                                             finished=[j for j in state.finished if below(j)], top=-1),
+                        elements, view, width, height, hand_out=[])
     tracks = {it.k: it.track for it in lay.items}
     import rest_hands                  # exp.68: a resting hand under or over every element
     waiting = sorted(titles or (), key=rest_hands.layer_key)
@@ -449,15 +514,18 @@ def _page(world, lay, state, elements, view, width, height, titles=None, seconds
     for k in sequence:
         under = [o for o in waiting if rest_hands.goes_under(o, k, order, elements, tracks)]   # SPEC-001
         if under:
-            out = _texts(out, under, seconds, world, view)
+            if not alone:
+                out = _texts(out, under, seconds, world, view, piece, hand_view)
             waiting = [o for o in waiting if o not in under]
         x, y, w, h = world.place(world.frames[k], view, width, height)
         if w < 2 or x > width or y > height or x + w < 0 or y + h < 0:
             continue
+        if piece == 'texts' or (alone and k != piece):
+            continue
         el = elements[k]
         opts = el['options']
         if k not in active:
-            if k not in art_off:
+            if k not in art_off and piece != 'hand':
                 # exp.248 (the user: the picture jumped a little when it finished): drawn exactly
                 # as in its last frame (same size and place), not from the board's smaller copy
                 done = _finished_frame(el, w, h)
@@ -467,14 +535,14 @@ def _page(world, lay, state, elements, view, width, height, titles=None, seconds
                     ends = {it.k: (0. if it.already else it.end) for it in lay.items}
                     done = loop_frame(done, opts['loop'], float(state.seconds) - ends.get(k, 0.))
                 out = world.put(out, done, world.frames[k], view,
-                                opts.get('blend_mode', 'Normal'), opts.get('artwork_opacity', 100), fold=bool(opts.get('follow_fold')))
+                                opts.get('blend_mode', 'Normal'), opts.get('artwork_opacity', 100), fold=bool(opts.get('follow_fold')), fold_from=beneath)
             continue
         fraction = active[k]
-        if k not in erasers and k not in art_off:      # exp.186: being erased: _erasing draws it
+        if k not in erasers and k not in art_off and piece != 'hand':      # exp.186: being erased: _erasing draws it
             art = element_frame(el['drawing'], opts, fraction, w, h, 'art')
             out = world.put(out, art, world.frames[k], view, opts.get('blend_mode', 'Normal'),
-                            opts.get('artwork_opacity', 100), fold=bool(opts.get('follow_fold')))
-        if opts.get('layers', 'all') == 'art' or opts.get('hand_off'):
+                            opts.get('artwork_opacity', 100), fold=bool(opts.get('follow_fold')), fold_from=beneath)
+        if alone or opts.get('layers', 'all') == 'art' or opts.get('hand_off'):
             continue
         if k != hand_k:
             if opts.get('move_hand') is not None and (opts.get('entrance') or 'draw') != 'draw':
@@ -507,7 +575,8 @@ def _page(world, lay, state, elements, view, width, height, titles=None, seconds
                     corner_place = camera_clips.blend_place(corner_place, base, weight)
             opts = dict(opts, _rest_place=corner_place)
         hand_layer = (layer, world.frames[k], spec, place, opts)
-    out = _texts(out, waiting, seconds, world, view)
+    if not alone:
+        out = _texts(out, waiting, seconds, world, view, piece, hand_view)
     for layer, frame, spec, place, opts in more_hands:
         # exp.247 (the user: two hands can appear together): the hand carrying a picture in,
         # while another element's hand draws
@@ -541,6 +610,7 @@ def _page(world, lay, state, elements, view, width, height, titles=None, seconds
         if hand_out is not None:
             hand_out.append(out)
             out = page
-    if glides:
-        out = _glide_tool(world, elements, glides, view, out, width, height)     # exp.197
+    if glides and piece in (None, 'hand'):
+        out = _glide_tool(world, elements, glides, view, out, width, height,     # exp.197
+                          hand_view if piece == 'hand' else 1.)
     return out

@@ -486,7 +486,7 @@ def home_on_frame(item, W, H, screen_w=None, painter=None, to_screen=None, key='
     return ((x - x0) / kx, (y - y0) / ky)
 
 
-def paint_hand(painter, item, t, W, H, screen_w=None, to_screen=None):
+def paint_hand(painter, item, t, W, H, screen_w=None, to_screen=None, view=1.):
     """The hand drawing this sticker at t (its pen tip on the line). W × H: the frame the sticker
     is drawn on; exp.30 (the user: the hand was huge): when that frame is a page the camera
     zooms, to_screen maps its points to the screen and the hand has the screen's size
@@ -500,7 +500,7 @@ def paint_hand(painter, item, t, W, H, screen_w=None, to_screen=None):
     from PySide6.QtCore import QRectF
     from frame_render import draw_hand_picture
     image = _HAND['image']
-    hw = float(screen_w or W) * _HAND['scale']; hh = hw * image.height() / max(1, image.width())
+    hw = float(screen_w or W) * _HAND['scale'] * view; hh = hw * image.height() / max(1, image.width())
     ax, ay = _HAND['anchor']
     painter.save(); painter.setOpacity(1.)
     draw_hand_picture(painter, QRectF(tip[0] - ax * hw, tip[1] - ay * hh, hw, hh), image)

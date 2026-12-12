@@ -482,7 +482,7 @@ def hand_items(items, t, W, H):
             and not i.get('off') and stickers.hand_tip(i, t, W, H) is not None]
 
 
-def paint_hands(out, items, t, size=None, to_screen=None):
+def paint_hands(out, items, t, size=None, to_screen=None, view=1.):
     """exp.30: the hands drawing stickers, painted on `out` (the screen). size: (W, H) of the frame
     the stickers are on (a page the camera zooms; default: out), to_screen maps its points onto
     `out`. The hand has the screen's size, like the elements' hands."""
@@ -495,6 +495,6 @@ def paint_hands(out, items, t, size=None, to_screen=None):
     p = QPainter(out)
     p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform); p.setRenderHint(QPainter.RenderHint.Antialiasing)
     for item in drawn:
-        stickers.paint_hand(p, item, t, W, H, out.width(), to_screen)
+        stickers.paint_hand(p, item, t, W, H, out.width(), to_screen, view)
     p.end()
     return out

@@ -534,12 +534,19 @@ class PlanWorker(QThread):
 class SceneExporter(QThread):
     """All scenes as one video (scenes.export_scenes), off the UI thread."""
     progress=Signal(int,int); done=Signal(str); failed=Signal(str)
-    def __init__(self,scene_list,folder,settings,hand,titles=None,cameras=None,span=None):
+    def __init__(self,scene_list,folder,settings,hand,titles=None,cameras=None,span=None,parts=None):
         super().__init__()
+        self.parts=parts                     # SPEC-002: Export separately, one video per part
         self.scene_list=scene_list; self.folder=Path(folder); self.settings=settings; self.hand=hand
         self.titles=titles; self.cameras=cameras; self.span=span
     def run(self):
         try:
+            if self.parts:
+                import separate_export
+                self.done.emit(separate_export.export(self.scene_list,self.folder,self.settings,self.hand,self.parts,
+                                                      progress=self.progress.emit,interrupted=self.isInterruptionRequested,
+                                                      titles=self.titles,cameras=self.cameras,span=self.span))
+                return
             from scenes import export_scenes
             self.done.emit(export_scenes(self.scene_list,self.folder,self.settings,self.hand,
                                          progress=self.progress.emit,interrupted=self.isInterruptionRequested,
@@ -10217,15 +10224,17 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             self.playing=False; self.sync_workspace()
             self.log_play_stats()
             if self.preview_sound is not None: self.preview_sound.stop()
-    def save(self,span=None,only=None):
+    def save(self,span=None,only=None,parts=None):
         """Export. exp.25 (like Filmora's right-click Export Selected Clips / Export Selected
         Range): `span` (start, end) exports only that part of the whole video; `only` (an
         element) shows just that element, as it is in the video (its camera, its Hand motion)."""
+        # parts (SPEC-002): Export separately, one video per part (separate_export.py)
         # exp.72: a button's click (True/False) is never a range or an element
         if not isinstance(span,(tuple,list)): span=None
         if isinstance(only,bool): only=None
         if not self.drawing or (self.builder and self.builder.isRunning()) or (self.worker and self.worker.isRunning()): return
-        title=('Export element: choose where; a new sequence folder will be created' if only is not None else
+        title=('Export separately: choose where; a new folder with the videos will be created' if parts else
+               'Export element: choose where; a new sequence folder will be created' if only is not None else
                'Export range: choose where; a new sequence folder will be created' if span is not None else
                'Choose destination; a new sequence folder will be created')
         parent=QFileDialog.getExistingDirectory(self,title)
@@ -10237,7 +10246,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         if getattr(self,'cameras',None) and len(self.scenes)<2:      # exp.119: the Camera track
             import camera_clips
             options['video_camera']=(0.,camera_clips.signature([c for c in self.cameras if not c.get('off')]),tuple(self.camera_moves()))
-        if len(self.scenes)>1 and (self.export_all_scenes.isChecked() or span is not None):
+        if parts or len(self.scenes)>1 and (self.export_all_scenes.isChecked() or span is not None):
             self._leave_scene()
             scene_list=[dict(state=copy.deepcopy(s['state']),transition=s['transition'],
                              transition_seconds=s['transition_seconds'],board=s.get('board'),
@@ -10257,7 +10266,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
                 titles=[]
             self.worker=SceneExporter(scene_list,folder,self.settings_state(),self.hand,titles,
                                       copy.deepcopy([c for c in getattr(self,'cameras',[]) if not c.get('off')]),
-                                      span=span)
+                                      span=span,parts=parts)
         else:
             self.worker=None
         if self.worker is None: self.worker=Exporter(copy.deepcopy(self.drawing),folder,options,
@@ -10284,8 +10293,28 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
 
     def export_range(self,start,end):
         """exp.25 (Filmora's Export Selected Range): the whole video between start and end."""
-        if end-start<=1e-3: return
-        self.save(span=(start,end))
+        if end-start<=1e-3 or not self._can_export(): return
+        import separate_export
+        if separate_export.ask(self,(start,end)): self.save(span=(start,end))
+
+    def _can_export(self):
+        return bool(self.drawing) and not (self.builder and self.builder.isRunning()) \
+            and not (self.worker and self.worker.isRunning())
+
+    def export_separately(self,span=None,only=None):
+        """SPEC-002 (the user, for Filmora): each element, the texts and the whole hand as videos
+        of their own: the range `span`, the element `only`, or the whole video."""
+        if not self._can_export(): return
+        import separate_export
+        if only is not None:
+            item=next((it for it in self.timeline_layout().items if it.k==only),None)
+            if item is None: return
+            span=(item.start,item.end)
+        parts=separate_export.parts_of(self,span,only)
+        if not parts:
+            notify(self,'There is nothing to see in this part of the video.','warning'); return
+        parts=separate_export.ask(self,span,parts)
+        if parts: self.save(span=span,only=only,parts=parts)
 
     def export_elapsed(self):
         return format_seconds(time.perf_counter()-getattr(self,'export_started',time.perf_counter()))

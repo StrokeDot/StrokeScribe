@@ -122,7 +122,8 @@ class ExportRange(unittest.TestCase):
         t.set_clip_range(None)
 
     def test_export_selected_range_has_only_that_part(self):
-        folder, info = self.run_export(lambda: self.w.export_range(1., 3.))
+        with mock.patch('separate_export.ask', return_value=True):        # its settings window: OK
+            folder, info = self.run_export(lambda: self.w.export_range(1., 3.))
         self.assertEqual(info['frames'], 12)               # 2 s at 6 fps
         self.assertEqual(info['from_seconds'], 1.)
         self.assertEqual(len(list(folder.glob('frame_*.png'))), 12)

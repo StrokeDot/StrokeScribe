@@ -379,9 +379,11 @@ class World:
         p.end()
         return out
 
-    def put(self, under, image, frame, view, blend_mode='Normal', opacity=100, fold=False):
+    def put(self, under, image, frame, view, blend_mode='Normal', opacity=100, fold=False,
+            fold_from=None):
         """`image` (a frame of one scene, the frame's own picture) placed into a view picture.
-        fold (exp.4): bend it into the page's fold found underneath (page_fold.py)."""
+        fold (exp.4): bend it into the page's fold found underneath (page_fold.py).
+        fold_from (SPEC-002): the picture with that page, when it is not in `under`."""
         from PySide6.QtCore import QRectF
         from PySide6.QtGui import QPainter
         out = under.copy()
@@ -390,7 +392,7 @@ class World:
         if fold:
             try:
                 import page_fold
-                fx = page_fold.find_fold(under, x, y, w, h)
+                fx = page_fold.find_fold(under if fold_from is None else fold_from, x, y, w, h)
                 if fx is not None:
                     strip = page_fold.fold_strip(image, fx, x, w, out.width())
             except Exception:

@@ -273,6 +273,7 @@ class StageTimeline(QFrame):
     hand_snapped=Signal(int,int)               # exp.211: element k let go on element j's hand end (-1: not)
     sticker_hand_edit=Signal(str)              # exp.31: a sticker's bar on the Hand row: its hand ways
     clip_export=Signal(int)                    # exp.25 (Filmora): right-click Export Selected Clip
+    separate_export=Signal(int)                # SPEC-002: Export separately…: an element (-1: the range)
     range_export=Signal(float,float)           # exp.25: Export Selected Range (start, end seconds)
     element_delete=Signal(int)                 # exp.246: Delete on a chosen element
     background_cut=Signal(int,float,bool)      # exp.207: a cut dragged: piece, its new start, let go
@@ -1276,6 +1277,7 @@ class StageTimeline(QFrame):
         k=item[0]
         menu.addSeparator()
         menu.addAction('Export Selected Clip…',lambda:self.clip_export.emit(k))
+        menu.addAction('Export Selected Clip separately (picture, hand)…',lambda:self.separate_export.emit(k))
         menu.addAction('Select Clip Range\tX',lambda:self.set_clip_range((item[2],item[2]+item[3])))
         self._range_actions(menu)
 
@@ -1286,6 +1288,8 @@ class StageTimeline(QFrame):
         a=menu.addAction('Export Selected Range…' if span is None else
                          f'Export Selected Range ({span[0]:.1f}–{span[1]:.1f} s)…',
                          lambda:span is not None and self.range_export.emit(span[0],span[1]))
+        a.setEnabled(span is not None)
+        a=menu.addAction('Export Selected Range separately (each element, hand)…',lambda:self.separate_export.emit(-1))
         a.setEnabled(span is not None)
 
     def _paint_range(self,p,top,bottom,left,width):
@@ -4280,6 +4284,12 @@ def build_workspace(w, Canvas, BRAND_ICON):
     w.export=QPushButton('Export animation…')
     w.export.setObjectName('soft');w.export.clicked.connect(lambda checked=False: w.save())
     output_l.addWidget(w.export)
+    w.export_separate_button=QPushButton('Export separately…')
+    w.export_separate_button.setToolTip('The whole video as several see-through videos of the same size: one for each '
+                                        'element, one for the texts and stickers, and one for the hand, whole, also '
+                                        'past the edge of the video. For a part of it: select a range and right-click.')
+    w.export_separate_button.clicked.connect(lambda checked=False: w.export_separately())
+    output_l.addWidget(w.export_separate_button)
     # exp.21 (the user: in Filmora each part is moved on its own): the element as a still picture
     w.export_picture_button=QPushButton('Export picture (PNG / SVG)…')
     w.export_picture_button.setToolTip('The element you are editing, finished, with no animation: a PNG with a '
@@ -4762,6 +4772,8 @@ def build_workspace(w, Canvas, BRAND_ICON):
     w.stage_timeline.element_placed.connect(lambda k,start,track: w.place_element(k,start,track))
     w.stage_timeline.hand_snapped.connect(lambda k,j: w.snap_hands(k,j))       # exp.211
     w.stage_timeline.clip_export.connect(lambda k: w.export_clip(k))           # exp.25
+    w.stage_timeline.separate_export.connect(lambda k: w.export_separately(only=k) if k>=0 else
+                                             w.export_separately(span=w.stage_timeline.clip_range))
     w.stage_timeline.range_export.connect(lambda a,b: w.export_range(a,b))
     def _delete_element(k):
         if 0<=k<len(w.scenes) and k!=w.scene_index: w.select_scene(k)
