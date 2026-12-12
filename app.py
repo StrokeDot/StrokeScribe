@@ -5143,22 +5143,27 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         """Ctrl+click on another element's block (-1: not chosen any more)."""
         if 0<=k<len(self.scenes):
             self.status.setText(f'Elements {self.scene_index+1} and {k+1} are selected. Match camera (right-click, or the '
-                                f'Camera panel) gives element {k+1} the camera of element {self.scene_index+1}.')
+                                'Camera panel) gives one of them the camera of the other.')
 
-    def match_camera(self):
-        """The user: two elements selected, Match camera: the second one (Ctrl+click) gets the
-        camera of the first one, and its picture comes along (board.match_camera)."""
+    def match_camera_menu(self):
+        """Camera panel > Match camera: which of the two selected elements gets the camera."""
+        from PySide6.QtWidgets import QMenu
+        if self.stage_timeline.second_scene is None: return self.match_camera(None,None)
+        menu=QMenu(self); self.stage_timeline.match_actions(menu)
+        button=self.match_camera_button
+        menu.exec(button.mapToGlobal(button.rect().bottomLeft()))
+
+    def match_camera(self,a,b):
+        """The user: two elements selected, Match camera: element b gets the camera of element a,
+        and its picture comes along (board.match_camera)."""
         import board
         if not self.drawing or self._artwork_busy(): return False
-        a,b=self.scene_index,self.stage_timeline.second_scene
-        if b is None or a==b or not (0<=a<len(self.scenes) and 0<=b<len(self.scenes)):
-            text=('Match camera needs two elements: in Whole video, click the one that has the camera you want, '
-                  'then Ctrl+click the one that should get it.')
+        if a is None or b is None or a==b or not (0<=a<len(self.scenes) and 0<=b<len(self.scenes)):
+            text='Match camera needs two elements: in Whole video, click one, then Ctrl+click the other.'
             self.status.setText(text); notify(self,text,'warning',6)
             return False
         aspect=self.board_aspect(); places=self.edited_place()
-        views=board.views(self.scenes,self.board_frames(),places)
-        if board.same_view(views[a],views[b]):
+        if not board.match_camera([dict(s) for s in self.scenes],a,b,aspect,places):     # tried on a copy
             text=f'Elements {a+1} and {b+1} already have the same camera.'
             self.status.setText(text); notify(self,text,'info',4)
             return False

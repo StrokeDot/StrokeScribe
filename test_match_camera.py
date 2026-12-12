@@ -51,6 +51,23 @@ class MatchTests(unittest.TestCase):
         self.near(v1[0], v0[2]); self.near(v1[1], v0[1])
         self.assertEqual(s[0]['transition'], 'Camera move')         # the camera goes there, no jump
 
+    def test_the_move_between_them_goes_away(self):
+        for a, b in ((1, 2), (2, 1)):                               # either way round
+            s = [dict(transition='Camera move'), dict(transition='Camera move'),
+                 dict(transition='Camera move'), dict(transition='Cut')]
+            f0 = board.frames(s, A)
+            self.assertTrue(board.match_camera(s, a, b, A))
+            self.assertEqual([x['transition'] for x in s], ['Camera move', 'Same page', 'Camera move', 'Cut'])
+            f1 = board.frames(s, A)
+            for j in (0, a, 3): self.near(f1[j], f0[j])
+            self.near(f1[b], f0[a])
+        # matched before, with the move still there: matching again takes it away
+        s[1]['transition'] = 'Camera move'
+        self.assertTrue(board.match_camera(s, 2, 1, A))
+        self.assertEqual(s[1]['transition'], 'Same page')
+        s[1]['transition'] = 'Fade'                                 # an effect the user chose stays
+        self.assertFalse(board.match_camera(s, 2, 1, A))
+
     def test_already_the_same_changes_nothing(self):
         s = [dict(transition='Same page'), dict(transition='Cut')]
         before = copy.deepcopy(s)
@@ -72,13 +89,17 @@ class WindowTests(Base):
         w.refresh(); pump()
         self.block(0)
         self.assertEqual(w.scene_index, 0)
-        self.assertFalse(w.match_camera())                          # one element only: a message
+        w.match_camera_button.click()                               # one element only: a message
         self.assertIn('two elements', w.status.text())
         self.block(2, Qt.KeyboardModifier.ControlModifier)
         self.assertEqual((w.scene_index, w.stage_timeline.second_scene), (0, 2))
         before = self.views()
         self.assertNotEqual(tuple(before[0]), tuple(before[2]))
-        w.match_camera_button.click(); pump()
+        from PySide6.QtWidgets import QMenu
+        menu = QMenu(); w.stage_timeline.match_actions(menu)
+        self.assertEqual([x.text()[14:] for x in menu.actions()],
+                         ['element 3 gets the camera of element 1', 'element 1 gets the camera of element 3'])
+        menu.actions()[0].trigger(); pump()
         after = self.views()
         self.assertTrue(board.same_view(after[0], after[2]))
         self.assertTrue(board.same_view(after[1], before[1]))
@@ -96,7 +117,10 @@ class WindowTests(Base):
         w.refresh(); pump()
         self.block(0); self.block(1, Qt.KeyboardModifier.ControlModifier)
         before = self.views()
-        self.assertTrue(w.match_camera()); pump()
+        self.assertEqual(len(w.timeline_layout().moves), 2)
+        self.assertTrue(w.match_camera(1, 0)); pump()               # the other way round
+        self.assertEqual(len(w.timeline_layout().moves), 1)         # its camera icon is gone
+        self.assertEqual(w.scene_transition.currentText(), 'Same page')
         w.undo(); pump()
         for p, q in zip(self.views(), before): self.assertTrue(board.same_view(p, q))
         w.redo(); pump()

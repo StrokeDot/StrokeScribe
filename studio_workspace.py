@@ -245,7 +245,7 @@ class StageTimeline(QFrame):
     overlay_action=Signal(str,str)      # id, 'edit' / 'duplicate' / 'delete'
     overlay_dropped=Signal(str,float)   # a picture file dropped on the overlay tracks, at seconds
     second_changed=Signal(int)          # Match camera: a second element chosen with Ctrl+click (-1: none)
-    match_camera=Signal()
+    match_camera=Signal(int,int)        # the element that has the camera, the one that gets it
     element_clicked=Signal(int)         # whole video: an element's block was clicked
     element_edit=Signal(int)            # whole video: an element's block was double-clicked
     element_enter=Signal(int)           # exp.187: whole video: go into that element (This element)
@@ -1851,6 +1851,16 @@ class StageTimeline(QFrame):
         self.setCursor(Qt.CursorShape.BusyCursor if self.locked else Qt.CursorShape.PointingHandCursor)
         self.update()
 
+    def match_actions(self, menu):
+        """Match camera, either way round, for the two selected elements."""
+        a,b=self.current_scene,self.second_scene
+        if b is None:
+            menu.addAction('Match camera (first Ctrl+click a second element)').setEnabled(False)
+            return
+        for has,gets in ((a,b),(b,a)):
+            menu.addAction(f'Match camera: element {gets+1} gets the camera of element {has+1}',
+                           lambda has=has,gets=gets: self.match_camera.emit(has,gets))
+
     # ------------------------------------------------------------ mouse
     def _seek(self, x):
         total=self.total()
@@ -1938,11 +1948,7 @@ class StageTimeline(QFrame):
                 menu.addAction('Sounds on for this element' if flags.get('muted') else 'Mute this element',
                                lambda:self.element_flag.emit(k,'mute'))
                 menu.addSeparator()
-                second=self.second_scene
-                match=menu.addAction('Match camera (first Ctrl+click a second element)' if second is None else
-                                     f'Match camera: element {second+1} gets the camera of element {self.current_scene+1}',
-                                     self.match_camera.emit)
-                match.setEnabled(second is not None)
+                self.match_actions(menu)
                 menu.addSeparator()
                 self._line_up_skip=('element',k)
                 self._line_up_menu(menu,(float(item[2]),float(item[2])+float(item[3])),
@@ -4375,9 +4381,9 @@ def build_workspace(w, Canvas, BRAND_ICON):
     w.restore_picture_button.clicked.connect(lambda checked=False: w.restore_picture())
     camera_l.addWidget(w.set_camera_here)
     w.match_camera_button=QPushButton('Match camera')
-    w.match_camera_button.setToolTip('Gives two elements the same camera. In Whole video, click the element that has the camera '
-                                     'you want, then Ctrl+click the one that should get it. Its picture comes along.')
-    w.match_camera_button.clicked.connect(lambda checked=False: w.match_camera())
+    w.match_camera_button.setToolTip('Gives two elements the same camera. In Whole video, click one element, then Ctrl+click '
+                                     'the other; then choose which one gets the camera. Its picture comes along.')
+    w.match_camera_button.clicked.connect(lambda checked=False: w.match_camera_menu())
     camera_l.addWidget(w.match_camera_button)
     restore_row=QHBoxLayout(); restore_row.setSpacing(8)
     restore_row.addWidget(w.restore_camera_button,1); restore_row.addWidget(w.restore_picture_button,1)
@@ -4725,7 +4731,7 @@ def build_workspace(w, Canvas, BRAND_ICON):
     w.stage_timeline.overlay_dropped.connect(lambda path,seconds: w.add_overlay_picture(path,at=seconds))
     w.stage_timeline.element_clicked.connect(lambda k: w.timeline_element_clicked(k))
     w.stage_timeline.second_changed.connect(lambda k: w.second_element_changed(k))
-    w.stage_timeline.match_camera.connect(lambda: w.match_camera())
+    w.stage_timeline.match_camera.connect(lambda a,b: w.match_camera(a,b))
     w.stage_timeline.move_clicked.connect(lambda k: w.edit_camera_move(k))
     w.stage_timeline.move_shift.connect(lambda k,shift: w.shift_camera_move(k,shift))
     w.stage_timeline.element_camera_clicked.connect(lambda k: w.edit_element_camera(k))

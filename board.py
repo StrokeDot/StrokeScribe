@@ -112,20 +112,21 @@ def same_view(a, b):
 def match_camera(scenes, a, b, aspect=9 / 16, places=None):
     """Match camera (the user): element b gets the camera of element a. On another page b's
     picture comes along: b's page is put where a's camera looks, so b looks there exactly as it
-    looked in its own camera. On a's page b's picture stays. No other element moves. Returns
-    False (nothing changed) when both already have the same camera."""
+    looked in its own camera. On a's page b's picture stays. No other element moves. A camera
+    move between two elements that now have the same camera goes away (Same page: the camera
+    stays). Returns False when nothing had to change."""
     old_frames = frames(scenes, aspect)
     old = views(scenes, old_frames, places)
     target, own = old[a], old[b]
-    if same_view(target, own):
-        return False
-    page = old_frames[b]
-    if not same_view(old_frames[a], page):
-        scale = target[2] / own[2]
-        page = (target[0] + (page[0] - own[0]) * scale, target[1] + (page[1] - own[1]) * scale, page[2] * scale)
-    moved = dict(scenes[b].get('board') or {})
-    moved.update(cx=page[0], cy=page[1], w=page[2], view=list(target))
-    scenes[b]['board'] = moved
+    changed = not same_view(target, own)
+    if changed:
+        page = old_frames[b]
+        if not same_view(old_frames[a], page):
+            scale = target[2] / own[2]
+            page = (target[0] + (page[0] - own[0]) * scale, target[1] + (page[1] - own[1]) * scale, page[2] * scale)
+        moved = dict(scenes[b].get('board') or {})
+        moved.update(cx=page[0], cy=page[1], w=page[2], view=list(target))
+        scenes[b]['board'] = moved
 
     def keep_others():
         """The others were placed next to b, or kept its camera: they stay where they were."""
@@ -138,14 +139,20 @@ def match_camera(scenes, a, b, aspect=9 / 16, places=None):
                     scenes[j]['board'] = kept
 
     keep_others()
-    # Where the camera now changes between two elements joined by Same page, it moves there.
+    # Where the camera now changes between two elements joined by Same page, it moves there; where
+    # it is the same now, there is no move (a Fade, Zoom in or Cut the user chose stays).
     new = views(scenes, frames(scenes, aspect), places)
     for j in (b - 1, b):
-        if 0 <= j < len(scenes) - 1 and scenes[j].get('transition') == SAME_PAGE \
-                and same_view(old[j], old[j + 1]) and not same_view(new[j], new[j + 1]):
-            scenes[j]['transition'] = 'Camera move'
+        if not 0 <= j < len(scenes) - 1:
+            continue
+        kind = scenes[j].get('transition')
+        was_same, is_same = same_view(old[j], old[j + 1]), same_view(new[j], new[j + 1])
+        if kind == SAME_PAGE and was_same and not is_same:
+            scenes[j]['transition'] = 'Camera move'; changed = True
+        elif kind in CAMERA_KINDS and is_same and (not was_same or {j, j + 1} == {a, b}):
+            scenes[j]['transition'] = SAME_PAGE; changed = True
     keep_others()                                    # (the kind of move also says where the next page is)
-    return True
+    return changed
 
 
 def has_views(scenes):
