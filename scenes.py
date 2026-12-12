@@ -500,7 +500,7 @@ def export_timeline(scenes, folder, settings, hand=None, progress=lambda i, n: N
     start with it; voiceovers too. `span` (start, end) in seconds: only that part of the
     video (exp.25: Export selected clip / range, like Filmora); it starts at its frame 0.
     piece, canvas (SPEC-002, separate_export.py): only this part (timeline_render._page), on a
-    picture `canvas` times bigger than the video; sound: with the sounds."""
+    picture of the video's size that shows `canvas` times more than the video; sound: with the sounds."""
     import board
     import timeline_render
     from export_job import encode_outputs, formats_from_settings
@@ -569,9 +569,8 @@ def export_timeline(scenes, folder, settings, hand=None, progress=lambda i, n: N
     import time as _time
     began = _time.perf_counter()
     formats = formats_from_settings(settings)
-    out_w, out_h = (width, height) if piece is None else (round(width * canvas), round(height * canvas))
     import stream_encode
-    stream = stream_encode.WebmStream.start(folder, fps, out_w, out_h, formats['webm_quality']) \
+    stream = stream_encode.WebmStream.start(folder, fps, width, height, formats['webm_quality']) \
         if stream_encode.wanted(formats) else None          # exp.26: the WebM made meanwhile
     pngs = stream is None or formats['keep_png'] or formats['mov'] or formats['mp4']
     writer = FrameWriter(stream=stream, png=pngs)  # exp.125: PNGs saved on other threads
@@ -583,7 +582,7 @@ def export_timeline(scenes, folder, settings, hand=None, progress=lambda i, n: N
                             top=active[-1][0] if active else -1)
         return state
 
-    def resting(sec, state, width=width, height=height, scale=1.):
+    def resting(sec, state, scale=1.):
         """(options, place) of the hand waiting in its corner at `sec` (exp.143), or None."""
         rest = _resting_options(lay, elements, sec, hidden)
         if rest is None:
@@ -639,10 +638,10 @@ def export_timeline(scenes, folder, settings, hand=None, progress=lambda i, n: N
             else:
                 key = timeline_render.still_key(world, lay, state, elements, piece, titles, i / fps)
                 if key is None or key != still_key:     # a finished picture the camera rests on: drawn once
-                    still = timeline_render.compose_piece(world, lay, state, elements, out_w, out_h, canvas, piece,
+                    still = timeline_render.compose_piece(world, lay, state, elements, width, height, canvas, piece,
                                                           titles=titles, seconds=i / fps)
                 image, still_key = still, key
-            found = resting(i / fps, state, out_w, out_h, canvas) if piece in (None, 'hand') else None
+            found = resting(i / fps, state, scale=canvas) if piece in (None, 'hand') else None
             if found is not None:                     # exp.143: the hand waiting in its corner
                 from frame_render import paint_rest_hand
                 rest, place = found
@@ -665,7 +664,7 @@ def export_timeline(scenes, folder, settings, hand=None, progress=lambda i, n: N
     seconds = total / fps
     begin = first / fps
     (folder / 'sequence.json').write_text(json.dumps(dict(
-        width=out_w, height=out_h, fps=fps, frames=total, duration=seconds,
+        width=width, height=height, fps=fps, frames=total, duration=seconds,
         **(dict(from_seconds=round(begin, 3)) if first else {}),
         scenes=[dict(first_frame=round(it.start * fps) - first, frames=round(it.length * fps), track=it.track,
                      board_frame=dict(zip(('cx', 'cy', 'w'), prepared[it.k]['frame'])))

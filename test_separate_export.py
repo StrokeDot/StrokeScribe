@@ -1,5 +1,6 @@
-"""SPEC-002: Export separately: every element, the hand and the texts as videos of their own, on the
-same bigger picture; stacked again they are the video, and the hand goes on past its edge."""
+"""SPEC-002: Export separately: every element, the hand and the texts as videos of their own, all of
+the video's size; stacked again (the hand at 150%) they are the video, and the hand's sleeve goes on
+past its edge."""
 import json
 import os
 import tempfile
@@ -33,14 +34,7 @@ def pixels(image):
     return np.frombuffer(bytes(image.constBits()), np.uint8).reshape(image.height(), image.width(), 4).astype(int)
 
 
-class SizeTests(unittest.TestCase):
-    def test_the_same_shape_in_even_pixels_within_4k(self):
-        self.assertEqual(sep.canvas_size(2560, 1440), (3840, 2160))
-        self.assertEqual(sep.canvas_size(1920, 1080), (3840, 2160))
-        w, h = sep.canvas_size(2048, 1080)
-        self.assertEqual(w * 1080, h * 2048)
-        self.assertTrue(w <= 3840 and h <= 2160 and w % 2 == 0 and h % 2 == 0 and w > 2048)
-
+class NameTests(unittest.TestCase):
     def test_names_are_safe_file_names(self):
         self.assertEqual(sep.file_name('a/b:c?.. "x"'), 'a b c x')
         self.assertEqual(sep.file_name('///'), 'Part')
@@ -87,18 +81,20 @@ class SeparateTests(unittest.TestCase):
             whole = self.run_export(lambda: self.w.export_range(*self.span))
             apart = self.run_export(lambda: self.w.export_separately(span=self.span))
         self.assertEqual(sorted(p.name for p in apart.iterdir()), ['1 - Book', '2 - People', 'Hand'])
-        info = json.loads((apart / 'Hand' / 'sequence.json').read_text())
-        self.assertEqual((info['width'], info['height'], info['frames']), (3840, 2160, 3))
+        for _, name in parts:                                    # every one of the video's own size
+            info = json.loads((apart / name / 'sequence.json').read_text())
+            self.assertEqual((info['width'], info['height'], info['frames']), (1920, 1080, 3))
         video = QImage(str(whole / 'frame_000001.png'))
         layers = [QImage(str(apart / name / 'frame_000001.png')) for _, name in parts]
-        out = QImage(3840, 2160, QImage.Format.Format_ARGB32_Premultiplied); out.fill(0)
+        out = QImage(1920, 1080, QImage.Format.Format_ARGB32_Premultiplied); out.fill(0)
         p = QPainter(out)
-        for layer in layers: p.drawImage(0, 0, layer)
+        for layer in layers[:-1]: p.drawImage(0, 0, layer)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.translate(960, 540); p.scale(sep.ROOM, sep.ROOM); p.drawImage(-960, -540, layers[-1])     # 150% in Filmora
         p.end()
-        middle = out.copy(960, 540, 1920, 1080)
-        self.assertLess(np.abs(pixels(middle) - pixels(video)).mean(), .5)
+        self.assertLess(np.abs(pixels(out) - pixels(video)).mean(), .5)
         hand = pixels(layers[-1])[..., 3]
-        self.assertGreater((hand[1620:] > 0).sum(), 1000)        # its sleeve, below the video's edge
+        self.assertGreater((hand[905:] > 0).sum(), 1000)        # its sleeve, below the video's edge
         for layer in layers[:-1]:
             self.assertGreater((pixels(layer)[..., 3] > 0).sum(), 0)
 

@@ -192,8 +192,8 @@ def compose(world, lay, state, elements, width, height, titles=None, seconds=Non
 
 def compose_piece(world, lay, state, elements, width, height, scale, piece, titles=None, seconds=None):
     """SPEC-002 (the user: each part apart for Filmora, the hand with its whole sleeve): one part of
-    the video (see _page) on a frame `scale` times bigger than the video, the video's picture in
-    its middle at its own size. width, height: of the bigger frame."""
+    the video (see _page) on a frame that shows `scale` times more than the video, the video's
+    picture `scale` times smaller in its middle. width, height: of the frame."""
     import board
     import eraser_clips
     from scenes import transition_frame

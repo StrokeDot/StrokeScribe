@@ -1,28 +1,18 @@
 """Export separately (SPEC-002): each element, the hand and the texts as videos of their own.
 
-The user lays the parts out again in Filmora. Made at the size of the video, the hand's sleeve is cut
-where the video ends, and that cut shows as soon as the clip is made smaller. Here every part is on
-the same bigger picture (4K at most) with the video in its middle: the parts line up by themselves,
-and the hand goes on past the video's edge.
+The user lays the parts out again in Filmora, where every clip must have the project's resolution
+(with others, its export sometimes crashed). So every video has the video's own size. The hand's
+sleeve would be cut where the video ends, and that cut shows as soon as the clip is made smaller:
+the hand is drawn ROOM times smaller, around the middle, with its whole sleeve in the room this
+leaves. In Filmora at ROOM x 100% it lines up with the others.
 """
 from __future__ import annotations
 
 import shutil
 from pathlib import Path
 
-MAX_W, MAX_H = 3840, 2160
+ROOM = 1.5
 HAND, TEXTS = 'hand', 'texts'
-
-
-def canvas_size(width, height):
-    """(width, height) of the bigger picture: the largest one of the video's own shape, in even
-    pixels, that fits in 4K (never smaller than the video)."""
-    best = (int(width), int(height))
-    for h in range(int(height) + 2 - int(height) % 2, MAX_H + 1, 2):
-        w, rest = divmod(h * int(width), int(height))
-        if not rest and w % 2 == 0 and w <= MAX_W:
-            best = (w, h)
-    return best
 
 
 def file_name(text):
@@ -69,7 +59,7 @@ def parts_of(w, span=None, only=None):
 
 def on_canvas(titles, scale):
     """The spots of the stickers' hands that are kept as shares of the video's picture, as shares
-    of the bigger one."""
+    of the hand's picture, where the video is `scale` times smaller."""
     out = []
     for item in titles or ():
         item = dict(item)
@@ -89,17 +79,16 @@ def export(scenes, folder, settings, hand, parts, progress=lambda i, n: None, in
     # see-through videos: no background and no MP4 (it cannot be see-through)
     settings = dict(settings, preview_background='Transparent', mp4=False)
     settings.pop('background_pieces', None)
-    width, height = (int(v) for v in settings['res'].replace('x', '×').split('×'))
-    scale = canvas_size(width, height)[0] / width
-    titles = on_canvas(titles, scale)
+    hand_titles = on_canvas(titles, ROOM)
     sound = HAND if any(piece == HAND for piece, _ in parts) else parts[0][0]
     videos = 0
     for n, (piece, name) in enumerate(parts):
         def step(i, total, n=n):
             progress(n * total + i, len(parts) * total) if total else progress(0, 0)
         work = folder / name
-        export_timeline(scenes, work, settings, hand, step, interrupted, titles, cameras, span,
-                        piece=piece, canvas=scale, sound=piece == sound)
+        export_timeline(scenes, work, settings, hand, step, interrupted,
+                        hand_titles if piece == HAND else titles, cameras, span,
+                        piece=piece, canvas=ROOM if piece == HAND else 1., sound=piece == sound)
         made = [v for v in work.glob('animation_*') if v.suffix in ('.webm', '.mov')]
         for video in made:
             video.replace(folder / (name + video.suffix)); videos += 1
@@ -138,7 +127,8 @@ def ask(w, span=None, parts=None):
             blend = w.preview_scene(piece, 960, 540)[1].get('blend_mode') or 'Normal'
             if blend != 'Normal': label += f'   (set it to {blend} in Filmora)'
         box = QCheckBox(label); box.setChecked(True)
-        box.setToolTip({HAND: 'The hand alone, whole, also past the edge of the video. The sounds go with it.',
+        box.setToolTip({HAND: f'The hand alone with its whole sleeve, drawn smaller to make room for it: set it to {ROOM * 100:.0f}% in '
+                              'Filmora. The sounds go with it.',
                         TEXTS: 'The texts, pictures on top and stickers, without the hand.'}.get(
                             piece, 'This element alone, as it is drawn in the video, without the hand.'))
         form.addRow('' if ticks else 'Videos', box); ticks.append((box, piece, name))
@@ -150,10 +140,10 @@ def ask(w, span=None, parts=None):
     def changed(*_):
         lines = []
         if parts is not None:
-            width, height = (int(v) for v in res.currentText().split('×'))
-            cw, ch = canvas_size(width, height)
-            lines.append(f'Every video is {cw} × {ch}: your {width} × {height} picture in the middle, with room around it '
-                         f'for the whole hand. In Filmora, {cw / width * 100:.0f}% is the normal size.')
+            lines.append(f'Every video is {res.currentText()}.')
+            if any(piece == HAND and box.isChecked() for box, piece, _ in ticks):
+                lines.append(f'In Filmora, set the hand to {ROOM * 100:.0f}% and leave the others at 100%: the hand is '
+                             'drawn smaller, so that its whole sleeve fits.')
         if not any(box.isChecked() for box, _ in formats):
             lines.append('No format ticked: PNG frames.')
         note.setText('\n'.join(lines)); note.setVisible(bool(lines))

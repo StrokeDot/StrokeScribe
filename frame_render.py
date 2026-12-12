@@ -1374,7 +1374,7 @@ def hand_motion_at(options, seconds, home, place, size):
 
 def video_box(options, width, height):
     """SPEC-002: (x, y, w, h) of the video's picture on this frame: all of it, except in Export
-    separately, whose frames are `_canvas` times bigger with the video in the middle."""
+    separately, whose hand frames show `_canvas` times more, with the video in the middle."""
     z = float(options.get('_canvas') or 1.)
     w, h = float(width) / z, float(height) / z
     return (float(width) - w) / 2., (float(height) - h) / 2., w, h

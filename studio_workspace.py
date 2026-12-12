@@ -4286,8 +4286,8 @@ def build_workspace(w, Canvas, BRAND_ICON):
     output_l.addWidget(w.export)
     w.export_separate_button=QPushButton('Export separately…')
     w.export_separate_button.setToolTip('The whole video as several see-through videos of the same size: one for each '
-                                        'element, one for the texts and stickers, and one for the hand, whole, also '
-                                        'past the edge of the video. For a part of it: select a range and right-click.')
+                                        'element, one for the texts and stickers, and one for the hand with its '
+                                        'whole sleeve. For a part of it: select a range and right-click.')
     w.export_separate_button.clicked.connect(lambda checked=False: w.export_separately())
     output_l.addWidget(w.export_separate_button)
     # exp.21 (the user: in Filmora each part is moved on its own): the element as a still picture
