@@ -95,14 +95,17 @@ class LayersOnPencilArt(unittest.TestCase):
             dark = [f.mean() for f in self.frames(look, (.2, .32, .4, .5, .64, .75, .85, .95, 1.))]
             for before, after in zip(dark, dark[1:]):
                 self.assertGreater(after, before - .6, (look, dark))            # never lighter
-            self.assertLess(dark[1], .65 * dark[-1], (look, dark))               # a light sketch
-            self.assertLess(dark[4], .95 * dark[-1], (look, dark))               # the finish still adds
+            if look == 'classic':                                                # mostly drawing: the full sketch
+                self.assertGreater(dark[1], .85 * dark[-1], (look, dark))
+            else:
+                self.assertLess(dark[1], .65 * dark[-1], (look, dark))           # a light sketch
+                self.assertLess(dark[4], .95 * dark[-1], (look, dark))           # the finish still adds
 
     def test_looks_differ_over_a_sketch(self):
         shown = {look: self.frames(look, (.45, .55)) for look in ('classic', 'smooth', 'ink')}
         for a, b in (('classic', 'smooth'), ('classic', 'ink'), ('smooth', 'ink')):
             differs = np.mean([(np.abs(x - y) > 12).mean() for x, y in zip(shown[a], shown[b])])
-            self.assertGreater(differs, .03, (a, b))
+            self.assertGreater(differs, .15, (a, b))
 
 
 class InstalledFixesShow(unittest.TestCase):

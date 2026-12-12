@@ -76,6 +76,9 @@ LAYERS = (
     ('finish', 'Finishing layer', 'Optional. The base layer is painted lighter, then the hand passes over the whole '
                                   'picture once more and brings it to full colour.'),
 )
+LOOK_ABOUT = {'Classic': 'Classic: the hand uncovers the drawing itself, with crisp edges.',
+              'Smooth brush': 'Smooth brush: the picture fades in softly, like an airbrush.',
+              'Ink appearance': 'Ink appearance: wet ink blots spread first; the lines come out as they dry.'}
 OFF, SAME = 'Off', 'Same as Paint mode'          # as the settings are saved in projects
 SWEEPS = ('Zigzag sweep', 'Top to bottom (rows)', 'Left to right (columns)')
 BRUSH = 'Brush painting'
@@ -220,6 +223,8 @@ class PaintModeDialog(QDialog):
             self.look_group.addButton(button)
             button.clicked.connect(lambda checked=False, n=name: self.set_look(n))
             controls.addWidget(button); self.look_buttons[name] = button
+        self.look_note = QLabel(LOOK_ABOUT.get(look, '')); self.look_note.setWordWrap(True)
+        self.look_note.setObjectName('note'); side.addWidget(self.look_note)
         self.paused = False
         self.note = QLabel(''); self.note.setWordWrap(True); self.note.setObjectName('caption')
         side.addWidget(self.note)
@@ -297,6 +302,7 @@ class PaintModeDialog(QDialog):
         setattr(self, {'sketch': 'sketch', 'base': 'chosen', 'finish': 'finish'}[self.layer], mode)
         self.title.setText(short(mode))
         self.about.setText(LAYER_ABOUT.get((self.layer, mode)) or DESCRIPTIONS.get(mode, ''))
+        self.look_note.setText(LOOK_ABOUT.get(self.look, ''))
         for key, name, _ in LAYERS:
             button = self.layer_buttons[key]
             button.setText(f"{name}:  {short({'sketch': self.sketch, 'base': self.chosen, 'finish': self.finish}[key])}")
@@ -352,6 +358,7 @@ class PaintModeDialog(QDialog):
 
     def set_look(self, name):
         self.look = name
+        self.look_note.setText(LOOK_ABOUT.get(name, ''))
         for n, button in self.look_buttons.items():
             button.setChecked(n == name)
         if self.chosen:

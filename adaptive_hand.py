@@ -14,7 +14,7 @@ from collections import OrderedDict, deque
 from dataclasses import dataclass
 from PIL import Image, ImageDraw
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtGui import QColor, QImage, QPainter
 
 _CACHE = OrderedDict()
 PLAN_CACHE_SIZE = 24
@@ -581,9 +581,10 @@ def plan_for(drawing,image,brush_width=.14,stroke_spacing=.55):
 # by its paint mode over the pencil. Both passes are one plan, so the hand, the sound and the
 # camera simply follow it; the colour covers the pencil exactly where it is painted.
 PENCIL_SHARE=1/3        # exp.72 (the user: "so slow… like a double"): a third of the paint time
-SKETCH_STRENGTH=.5      # exp.72 (the user: no difference while painting): a light sketch, so the
-                        # paint deepens it (a black and white picture's sketch was the picture itself)
+SKETCH_STRENGTH=.5      # exp.72: Smooth brush and Ink: a light sketch, so the paint shows over it. Classic
+                        # keeps the full sketch (the user: "Classic should be mostly drawing").
 FINISH_SHARE=1/3        # exp.72: the finishing sweep: the last third of the paint time
+INK_BASE=.8             # the same for Ink (a wash at 60% was too faint to look like ink)
 FINISH_STRENGTH=.6      # exp.72: with a finishing sweep the colour pass lays the colour in at 60%
 
 
@@ -758,11 +759,12 @@ PAINT_LOOKS = {'Classic': 'classic', 'Smooth brush': 'smooth', 'Ink appearance':
 # an airbrush. Ink: blotchy bleeding edges; fresh ink is a pale, blurred wash
 # (wash_picture) that soaks in and turns into the picture's own sharp lines.
 SMOOTH_WIDTH = .05       # softness of the Smooth brush edge (share of the picture's longer side)
-INK_WIDTH = .022         # how far ink bleeds at the edge
+INK_WIDTH = .03          # how far ink bleeds at the edge
 INK_BLOTCH = .42         # how unevenly it bleeds (below .5: fully painted places stay full)
-INK_FRESH = .8           # how strong the fresh wash is
-INK_SOAK = .22           # it soaks in over this share of the painting
-INK_BLUR = .012          # how blurred the fresh wash is (share of the picture's longer side)
+INK_FRESH = .85          # how strong the fresh wash is
+INK_SOAK = .35           # it soaks in over this share of the painting
+INK_BLUR = .03           # how blurred the fresh wash is (share of the picture's longer side)
+INK_RIM = .3             # fresh ink gathers at its edge: a darker rim, as a drop leaves on paper
 SOFT_PAINT = True        # tests: False forces the classic squares
 SOFT_LIMIT = 1280        # the edge is worked out at most this many pixels across
 SOFT_ROUND = .8          # cells: how much the brush's grid of moments is rounded
@@ -825,7 +827,8 @@ def _soft_blur(values, sigma):
 def look_alpha(plan, method, look, image, progress, wash=False):
     """0..255 at the working size: the paint at progress with a Paint look (smooth / ink). Built
     from the moment the brush reaches every point, so it works for every paint mode.
-    wash: how much of the fresh ink is still a wash there (0 for the other looks)."""
+    wash (Ink only, else 0): True: how much is still a fresh wash there; 'rim': the darker rim of the
+    fresh ink; 'wet': everything the ink has reached."""
     if method == 'strokes':
         from stroke_paint import field_for
         moments = field_for(plan, image)[0]
@@ -835,7 +838,7 @@ def look_alpha(plan, method, look, image, progress, wash=False):
         known = moments < float(plan.total) * 1.04          # (later: places the brush never paints)
     total = max(1e-9, float(plan.total))
     clock = max(0., min(1., float(progress))) / .98 * total
-    if progress <= 0 or (wash and (look != 'ink' or clock >= total)): return np.zeros(moments.shape, np.uint8)
+    if progress <= 0 or (wash and (look != 'ink' or (clock >= total and wash != 'wet'))): return np.zeros(moments.shape, np.uint8)
     if clock >= total: return np.full(moments.shape, 255, np.uint8)
     size = max(moments.shape)
     sigma = max(.6, size * (INK_WIDTH if look == 'ink' else SMOOTH_WIDTH))
@@ -856,7 +859,12 @@ def look_alpha(plan, method, look, image, progress, wash=False):
     if look == 'ink':
         amount = (amount - .5 + INK_BLOTCH * paper) * (.5 / (.5 - INK_BLOTCH)) + .5
         soak = np.clip((clock - last) / np.maximum(np.minimum(INK_SOAK * total, total - last), 1e-6), 0., 1.)
-        amount = np.clip(amount, 0., 1.) * ((1. - soak) * INK_FRESH if wash else soak)
+        amount = np.clip(amount, 0., 1.)
+        if wash == 'rim':
+            inner = _soft_blur(amount.astype(np.float32), sigma * .35)
+            amount = np.clip(amount * (1. - inner) * 2.5, 0., 1.) * (1. - soak) * INK_RIM
+        elif wash != 'wet':
+            amount = amount * ((1. - soak) * INK_FRESH if wash else soak)
     return np.rint(np.clip(amount, 0., 1.) * 255).astype(np.uint8)
 
 
@@ -924,17 +932,18 @@ def _plan_alpha(plan,method,look,image,progress,wash=False):
 
 
 def _colour_mask(plan,drawing,image,width,height,rect,progress,wash=False):
-    """Where the colour is painted at progress, on the canvas (wash: where it is still fresh ink)."""
+    """Where the colour is painted at progress, on the canvas (wash: the fresh ink, see look_alpha)."""
     look=getattr(drawing,'paint_look','classic') or 'classic'
     if getattr(plan,'colour',None) is not None:          # exp.2: the colour pass of pencil-first
         _,second,third=plan_passes(plan,progress)
         alpha=_plan_alpha(plan.colour,plan.colour_method,look,image,second,wash)
-        if getattr(plan,'finish',None) is not None:
+        if getattr(plan,'finish',None) is not None and wash!='wet':
             # exp.72 (the user): the colour pass lays the colour in lighter; the finishing sweep
             # passes over the whole picture and brings it to full colour
             sweep=_plan_alpha(plan.finish,plan.finish_method,look,image,third,wash)
             if sweep.size!=alpha.size: sweep=sweep.resize(alpha.size,Image.Resampling.BILINEAR)
-            a=np.asarray(alpha,np.float32)*FINISH_STRENGTH+np.asarray(sweep,np.float32)*(1.-FINISH_STRENGTH)
+            base=INK_BASE if look=='ink' else FINISH_STRENGTH
+            a=np.asarray(alpha,np.float32)*base+np.asarray(sweep,np.float32)*(1.-base)
             alpha=Image.fromarray(a.clip(0,255).astype(np.uint8),'L')
     else:
         alpha=_plan_alpha(plan,getattr(drawing,'paint_method','adaptive'),look,image,progress,wash)
@@ -1029,17 +1038,21 @@ def under_pencil(frame,drawing,image,width,height,rect,progress,brush_width,stro
         if ink:
             wash=_colour_mask(plan,drawing,image,width,height,rect,progress,wash=True)
             layers.append(layer_of(wash_picture(shown),(Mode.CompositionMode_DestinationIn,wash)))
-            if covered:
-                both=painted.copy(); p=QPainter(both)
-                p.setCompositionMode(Mode.CompositionMode_Plus); p.drawImage(0,0,wash); p.end()
-                covered=[both]
+            rim=wash_picture(shown).convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+            p=QPainter(rim); p.setCompositionMode(Mode.CompositionMode_SourceIn)
+            p.fillRect(rim.rect(),QColor(28,30,38)); p.end()      # (only where the picture is)
+            layers.append(layer_of(rim,(Mode.CompositionMode_DestinationIn,
+                                        _colour_mask(plan,drawing,image,width,height,rect,progress,wash='rim'))))
+            # wet ink swallows the sketch under it; the picture's lines come back as it dries
+            covered=[_colour_mask(plan,drawing,image,width,height,rect,progress,wash='wet')]
         first=pencil_passes(plan,progress)[0] if getattr(plan,'pencil',None) is not None else 0.
         if first>0:
-            # the Paint look is for the paint: a pencil line stays a crisp pencil line
-            alpha=_plan_alpha(plan.pencil,plan.pencil_method,'classic',image,first)
-            picture=pil_image(pencil_picture(shown)).convert('RGBA')
+            # a pencil line stays a crisp line (Smooth brush: it comes up softly, like its paint)
+            look=getattr(drawing,'paint_look','classic') or 'classic'
+            alpha=_plan_alpha(plan.pencil,plan.pencil_method,'smooth' if look=='smooth' else 'classic',image,first)
+            picture=pil_image(pencil_picture(image if look=='classic' else shown)).convert('RGBA')
             a=np.minimum(np.asarray(picture.getchannel('A'),np.float32),
-                         np.asarray(alpha.resize(picture.size),np.float32))*SKETCH_STRENGTH
+                         np.asarray(alpha.resize(picture.size),np.float32))*(1. if look=='classic' else SKETCH_STRENGTH)
             picture.putalpha(Image.fromarray(a.astype(np.uint8),'L'))
             layers.append(layer_of(qimage(picture),*[(Mode.CompositionMode_DestinationOut,m) for m in covered]))
         p=QPainter(frame)
