@@ -18,12 +18,12 @@ NOT PUSHED: c7ff43c, d2fce27, e3e9cc6, 287c9fc, 03bff1b, 75042d2, b987337, f7042
 
 ## Checks (copy of the owner's project)
 - First search 18.8 s including the preview, the second time 1.1 s.
-- Colour areas 132 parts, AI parts 164; up to 14% of the picture is at a different stage at the same moment.
+- Colour areas 132 parts, AI parts 164. Mid-painting up to 14% of the frame differs (blank margins included).
 
 ## Open problems
 - The owner's own hang was NOT reproduced (the search worked every time here, also under StrokeScribe.exe).
   Every silent dead end found was removed; if it happens again, the message / log should say why.
-- Colour areas and AI parts differ little on this picture: both pick similar pieces and a similar order.
+- Colour areas and AI parts clearly draw in a different order (seen in frames): AI goes object by object
 - See HANDOFF-010 / 011 / 015.
 
 ## Next steps (in order)
