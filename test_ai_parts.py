@@ -105,6 +105,52 @@ class PainterPartsTests(unittest.TestCase):
         finally:
             w.close()
 
+    def window(self):
+        """A window with a painted picture, and what its messages said."""
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QMessageBox
+        from app import Window
+        d, image, labels = self.scene(); d.source_kind = 'image'
+        w = Window(); self.addCleanup(w.close); w.set_drawing(d)
+        from adaptive_hand import pil_image
+        w.parts_picture = lambda: pil_image(image).convert('RGBA')
+        said = []
+        for name in ('warning', 'information'):
+            p = patch.object(QMessageBox, name, side_effect=lambda *a, **k: said.append(a[2])); p.start(); self.addCleanup(p.stop)
+        for name in ('engine_ready', 'model_ready'):
+            p = patch('ai_parts.' + name, return_value=True); p.start(); self.addCleanup(p.stop)
+        labels.info['parts'] = 2
+        return w, labels, said
+
+    def wait(self, w):
+        import time
+        end = time.time() + 10
+        while time.time() < end and getattr(w, '_finding_parts', False):
+            self.app.processEvents(); time.sleep(.01)
+        self.assertFalse(getattr(w, '_finding_parts', False))
+
+    def test_found_parts_load_at_once_the_next_time(self):
+        """exp.72 (the user: "automatically have to load the thing that is in the data")"""
+        from unittest.mock import patch
+        w, labels, _ = self.window()
+        with patch('ai_parts.find_parts', return_value=labels) as search:
+            w.find_ai_parts(); self.wait(w)
+            w.forget_ai_parts()                                         # Colour areas again
+            self.assertFalse(hasattr(w.drawing, 'ai_parts_image'))
+            got = []
+            w.find_ai_parts(on_found=got.append)
+            self.assertEqual(len(got), 1); self.assertEqual(got[0].info['parts'], 2)
+            self.assertEqual(got[0].tobytes(), labels.tobytes())
+            self.assertEqual(search.call_count, 1)
+
+    def test_a_failed_search_says_so(self):
+        from unittest.mock import patch
+        w, _, said = self.window()
+        w.parts_picture = lambda: __import__('PIL.Image').Image.new('RGBA', (30, 20), (9, 9, 9, 255))
+        with patch('ai_parts.find_parts', side_effect=RuntimeError('broken')), patch('applog.error') as logged:
+            w.find_ai_parts(); self.wait(w)
+        self.assertEqual(said, ['broken']); self.assertTrue(logged.called)
+
     def test_set_and_forget_parts(self):
         from app import Window
         from engine import import_svg

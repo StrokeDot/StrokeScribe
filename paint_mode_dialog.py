@@ -391,6 +391,7 @@ class PaintModeDialog(QDialog):
         self.play_timer.stop(); self.render_timer.stop()
         self._shown = 0
         key = self._playing = self._key()
+        self._pending = None         # (an unfinished other preview is dropped; it would block Play)
         if key in self._frames and len(self._frames[key]) == PREVIEW_FRAMES:
             self.note.setText('')
             self.play(); return

@@ -7318,11 +7318,15 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         """Segment Anything finds the picture's parts (downloads the model the first time).
         on_found(labels): exp.184, the Paint mode window previews them before they are used."""
         parent=parent or self
-        import ai_engine, ai_parts, hashlib, threading
+        import ai_engine, ai_parts, threading, time
         if self.drawing is None: return
         picture=self.parts_picture()
         if picture is None:
             QMessageBox.information(parent,'Find real parts','This element has no colours to paint, so there are no parts to find.')
+            return
+        kept=ai_parts.load_found(picture)         # exp.72: found before: loaded at once, no new search
+        if kept is not None:
+            (on_found or self.set_ai_parts)(kept)
             return
         paths=ai_engine.Paths()
         if not ai_parts.engine_ready(paths):
@@ -7341,7 +7345,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         dialog=QProgressDialog('Finding the parts…','Cancel',0,0,parent)
         dialog.setWindowTitle('Find real parts');dialog.setMinimumDuration(0)
         dialog.setWindowModality(Qt.WindowModality.WindowModal)
-        state=dict(done=False,error=None,labels=None,progress=None,text='Finding the parts…',cancel=False)
+        state=dict(done=False,error=None,labels=None,progress=None,text='Finding the parts…',cancel=False,since=time.monotonic())
         dialog.canceled.connect(lambda: state.__setitem__('cancel',True))
         drawing=self.drawing
         def work():
@@ -7350,8 +7354,9 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
                     def report(done,total,name):
                         state['progress']=(done,total);state['text']=f'Downloading Segment Anything… {done/1024**3:.2f} of {total/1024**3:.2f} GB'
                     ai_parts.download(paths,report,lambda: state['cancel'])
-                state['progress']=None;state['text']='Finding the parts…'
+                state['progress']=None;state['text']='Finding the parts…';state['since']=time.monotonic()
                 state['labels']=ai_parts.find_parts(paths,picture,cancelled=lambda: state['cancel'])
+                ai_parts.keep_found(picture,state['labels'])
             except Exception as exc:
                 state['error']=exc
             finally:
@@ -7360,13 +7365,17 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         threading.Thread(target=work,daemon=True).start()
         timer=QTimer(self);timer.setInterval(150)
         def poll():
-            dialog.setLabelText(state['text'])
+            waited=int(time.monotonic()-state['since'])
+            dialog.setLabelText(state['text'] if state['progress'] else
+                                f"{state['text']} {waited} s\nThis usually takes 10 to 30 seconds.")
             if state['progress']:
                 done,total=state['progress'];dialog.setMaximum(1000);dialog.setValue(round(done*1000/max(1,total)))
             else:
                 dialog.setMaximum(0)
             if not state['done']: return
-            timer.stop();dialog.reset();dialog.close();self._finding_parts=False
+            timer.stop()
+            dialog.canceled.disconnect()       # (closing it also says "canceled", which hid every error)
+            dialog.reset();dialog.close();self._finding_parts=False
             if state['error'] is not None:
                 if not isinstance(state['error'],(InterruptedError,ai_engine.Cancelled)) and not state['cancel']:
                     import applog;applog.error('Find real parts',state['error'])
@@ -7374,7 +7383,12 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
                 self.update_painter_parts();return
             labels=state['labels']
             if drawing is not self.drawing:          # the element changed meanwhile
-                self.update_painter_parts();return
+                now=self.parts_picture()
+                if now is None or now.size!=picture.size or now.tobytes()!=picture.tobytes():
+                    self.update_painter_parts()
+                    QMessageBox.information(parent,'Find real parts','The picture changed while the AI was looking at it. '
+                                            'Choose AI parts again for the new picture.')
+                    return
             if on_found is not None: on_found(labels)
             else: self.set_ai_parts(labels)
         timer.timeout.connect(poll);timer.start()
@@ -7385,6 +7399,11 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         import hashlib
         drawing=self.drawing
         if labels is None:
+            old=getattr(drawing,'ai_parts_image',None)
+            if old is not None:                   # exp.72: Colour areas again: the found parts are kept
+                import ai_parts
+                picture=self.parts_picture()
+                if picture is not None: ai_parts.keep_found(picture,old)
             for name in ('ai_parts_image','ai_parts_digest','ai_parts_count'):
                 if hasattr(drawing,name): delattr(drawing,name)
         else:

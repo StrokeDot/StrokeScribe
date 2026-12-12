@@ -13,11 +13,56 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 HF = 'https://huggingface.co/facebook/sam-vit-huge/resolve/87aecf0df4ce6b30cd7de76e87673c49644bdf67/'
 FOLDER = 'segment_anything/sam-vit-huge'
 LICENSE = 'Apache 2.0 (Meta Segment Anything)'
+TIME_LIMIT = 600          # seconds: a search that takes longer is stopped with a message
+KEEP_FOUND = 40           # found parts kept on this PC (the oldest go first)
+
+
+# exp.72 (the user: "it has to load the thing that is in the data"): the parts found for a picture
+# are kept on this PC by the picture's content, so choosing AI parts again loads them at once.
+def _found_file(picture):
+    import hashlib
+    from preflight import config_path
+    rgba = picture.convert('RGBA')
+    name = hashlib.sha1(repr(rgba.size).encode() + rgba.tobytes()).hexdigest()
+    return config_path().parent / 'ai-parts' / f'{name}.png'
+
+
+def keep_found(picture, labels):
+    """Keep the parts found for `picture` (a failure only means they are searched again)."""
+    if labels.size != picture.size:
+        return
+    try:
+        target = _found_file(picture); target.parent.mkdir(parents=True, exist_ok=True)
+        part = target.with_suffix('.part')
+        labels.save(part, 'PNG'); part.replace(target)
+        files = sorted(target.parent.glob('*.png'), key=lambda f: f.stat().st_mtime)
+        for old in files[:-KEEP_FOUND]:
+            old.unlink()
+    except OSError as exc:
+        import applog; applog.error('Keeping the AI parts', exc)
+
+
+def load_found(picture):
+    """The parts found earlier for exactly this picture, or None."""
+    from PIL import Image
+    try:
+        target = _found_file(picture)
+        if not target.is_file():
+            return None
+        labels = Image.open(target); labels.load()
+        if labels.size != picture.size or labels.mode not in ('I;16', 'I'):
+            return None
+        labels.info['parts'] = int(labels.convert('I').getextrema()[1])
+        return labels
+    except (OSError, ValueError, SyntaxError) as exc:
+        import applog; applog.error('Loading the AI parts', exc)
+        return None
 
 
 def model_files():
@@ -69,7 +114,7 @@ def find_parts(paths, picture, cpu=False, log=lambda text: None, cancelled=lambd
         if cpu:
             cmd.append('--cpu')
         flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                 creationflags=flags, encoding='utf-8', errors='replace')
         lines = []
 
@@ -78,9 +123,14 @@ def find_parts(paths, picture, cpu=False, log=lambda text: None, cancelled=lambd
                 lines.append(line.rstrip())
                 log(line.rstrip())
         reader = threading.Thread(target=read, daemon=True); reader.start()
+        started = time.monotonic()
         while proc.poll() is None:
             if cancelled():
                 proc.kill(); raise InterruptedError('Cancelled.')
+            if time.monotonic() - started > TIME_LIMIT:
+                proc.kill()
+                raise RuntimeError(f'Finding the parts took longer than {TIME_LIMIT // 60} minutes, so it was '
+                                   'stopped. Close other programs that use the graphics card, then try again.')
             reader.join(.2)
         reader.join(2)
         if proc.returncode or not out.is_file():
