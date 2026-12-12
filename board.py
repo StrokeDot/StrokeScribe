@@ -105,6 +105,49 @@ def _inside(scene, frame, view, place=None, aspect=9 / 16):
     return left <= px <= right and top <= py <= bottom
 
 
+def same_view(a, b):
+    return all(abs(float(p) - float(q)) < 1e-6 for p, q in zip(a, b))
+
+
+def match_camera(scenes, a, b, aspect=9 / 16, places=None):
+    """Match camera (the user): element b gets the camera of element a. On another page b's
+    picture comes along: b's page is put where a's camera looks, so b looks there exactly as it
+    looked in its own camera. On a's page b's picture stays. No other element moves. Returns
+    False (nothing changed) when both already have the same camera."""
+    old_frames = frames(scenes, aspect)
+    old = views(scenes, old_frames, places)
+    target, own = old[a], old[b]
+    if same_view(target, own):
+        return False
+    page = old_frames[b]
+    if not same_view(old_frames[a], page):
+        scale = target[2] / own[2]
+        page = (target[0] + (page[0] - own[0]) * scale, target[1] + (page[1] - own[1]) * scale, page[2] * scale)
+    moved = dict(scenes[b].get('board') or {})
+    moved.update(cx=page[0], cy=page[1], w=page[2], view=list(target))
+    scenes[b]['board'] = moved
+
+    def keep_others():
+        """The others were placed next to b, or kept its camera: they stay where they were."""
+        for was, now, keys in ((old_frames, lambda: frames(scenes, aspect), ('cx', 'cy', 'w')),
+                               (old, lambda: views(scenes, frames(scenes, aspect), places), None)):
+            for j in range(len(scenes)):
+                if j != b and not same_view(now()[j], was[j]):
+                    kept = dict(scenes[j].get('board') or {})
+                    kept.update(zip(keys, was[j]) if keys else dict(view=list(was[j])))
+                    scenes[j]['board'] = kept
+
+    keep_others()
+    # Where the camera now changes between two elements joined by Same page, it moves there.
+    new = views(scenes, frames(scenes, aspect), places)
+    for j in (b - 1, b):
+        if 0 <= j < len(scenes) - 1 and scenes[j].get('transition') == SAME_PAGE \
+                and same_view(old[j], old[j + 1]) and not same_view(new[j], new[j + 1]):
+            scenes[j]['transition'] = 'Camera move'
+    keep_others()                                    # (the kind of move also says where the next page is)
+    return True
+
+
 def has_views(scenes):
     return any((s.get('board') or {}).get('view') for s in scenes)
 

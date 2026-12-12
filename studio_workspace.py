@@ -244,6 +244,8 @@ class StageTimeline(QFrame):
     overlay_edit=Signal(str)            # double-click: open its settings
     overlay_action=Signal(str,str)      # id, 'edit' / 'duplicate' / 'delete'
     overlay_dropped=Signal(str,float)   # a picture file dropped on the overlay tracks, at seconds
+    second_changed=Signal(int)          # Match camera: a second element chosen with Ctrl+click (-1: none)
+    match_camera=Signal()
     element_clicked=Signal(int)         # whole video: an element's block was clicked
     element_edit=Signal(int)            # whole video: an element's block was double-clicked
     element_enter=Signal(int)           # exp.187: whole video: go into that element (This element)
@@ -303,6 +305,7 @@ class StageTimeline(QFrame):
         self._text_ghost=None      # exp.140: a text being dragged: (id, start, length, track)
         self._drag_y0=0.
         self.current_scene=0
+        self.second_scene=None        # Match camera: the second element chosen (Ctrl+click)
         self.offset=0.             # whole video: where the edited element starts (seconds)
         # exp.116: texts and pictures on top are the whole video's own clips (absolute
         # seconds); this is where second 0 of the whole video is on this timeline (0 in
@@ -356,7 +359,9 @@ class StageTimeline(QFrame):
 
         segments: [(label, seconds, 'scene' | 'join', parts)] with parts [(stage key, seconds)].
         The edited element (current) keeps its draggable edges, overlays and audio."""
+        before=len(self.items or ())
         self.scene_segments=[tuple(s)+((),)*(4-len(s)) for s in segments] if segments else None
+        if current!=self.current_scene: self.second_scene=None
         self.current_scene=current
         self.offset=0.
         if self.scene_segments:
@@ -377,6 +382,7 @@ class StageTimeline(QFrame):
                     moves.append((k-1,label,t,secs))
                 t+=secs
         self.items=[tuple(i) for i in items] if (self.scene_segments and items) else None
+        if len(self.items or ())!=before: self.second_scene=None
         self.moves=[tuple(m) for m in (moves or ())] if self.items else None
         self.track_flags={int(k):dict(v) for k,v in (flags or {}).items()}
         self.element_flags={int(k):dict(v) for k,v in (element_flags or {}).items()}
@@ -1784,6 +1790,7 @@ class StageTimeline(QFrame):
             # One thing chosen at a time (exp.117): while texts are chosen the element is not outlined.
             outlined=current and not (self.selected_overlay or self.selected_overlays)
             p.setPen(QPen(QColor('white') if outlined else QColor(c['border_strong']),2 if outlined else 1))
+            if k==self.second_scene: p.setPen(QPen(QColor('white'),2,Qt.PenStyle.DashLine))   # Match camera: the second one
             p.drawRoundedRect(rect,7,7)
             if current:
                 p.setPen(QPen(QColor(255,255,255,170),1.4))
@@ -1931,6 +1938,12 @@ class StageTimeline(QFrame):
                 menu.addAction('Sounds on for this element' if flags.get('muted') else 'Mute this element',
                                lambda:self.element_flag.emit(k,'mute'))
                 menu.addSeparator()
+                second=self.second_scene
+                match=menu.addAction('Match camera (first Ctrl+click a second element)' if second is None else
+                                     f'Match camera: element {second+1} gets the camera of element {self.current_scene+1}',
+                                     self.match_camera.emit)
+                match.setEnabled(second is not None)
+                menu.addSeparator()
                 self._line_up_skip=('element',k)
                 self._line_up_menu(menu,(float(item[2]),float(item[2])+float(item[3])),
                                    lambda new,k=k,track=item[4]: self.element_placed.emit(k,round(max(0.,new),3),int(track)))   # exp.33
@@ -1986,6 +1999,16 @@ class StageTimeline(QFrame):
         if item is not None and event.modifiers() & (Qt.KeyboardModifier.ControlModifier|Qt.KeyboardModifier.ShiftModifier):
             self.overlay_toggled.emit(str(item.get('id')))
             self.update(); event.accept(); return
+        if event.modifiers() & (Qt.KeyboardModifier.ControlModifier|Qt.KeyboardModifier.ShiftModifier):
+            block=self._item_at(pos) if self.items and item is None and pos.x()>=self.LEFT else None
+            if block is not None:                    # Match camera: choose a second element
+                self._choose_only('element')
+                k=block[0]
+                self.second_scene=None if k in (self.current_scene,self.second_scene) else k
+                self.second_changed.emit(-1 if self.second_scene is None else k)
+                self.update(); event.accept(); return
+        elif pos.y()>self._rows()[0]+4 and self.second_scene is not None:
+            self.second_scene=None; self.second_changed.emit(-1); self.update()
         if item is not None:
             if self.selected_camera:
                 self.selected_camera=None; self.camera_selected.emit('')
@@ -4351,6 +4374,11 @@ def build_workspace(w, Canvas, BRAND_ICON):
                                         'at its first size.')
     w.restore_picture_button.clicked.connect(lambda checked=False: w.restore_picture())
     camera_l.addWidget(w.set_camera_here)
+    w.match_camera_button=QPushButton('Match camera')
+    w.match_camera_button.setToolTip('Gives two elements the same camera. In Whole video, click the element that has the camera '
+                                     'you want, then Ctrl+click the one that should get it. Its picture comes along.')
+    w.match_camera_button.clicked.connect(lambda checked=False: w.match_camera())
+    camera_l.addWidget(w.match_camera_button)
     restore_row=QHBoxLayout(); restore_row.setSpacing(8)
     restore_row.addWidget(w.restore_camera_button,1); restore_row.addWidget(w.restore_picture_button,1)
     camera_l.addLayout(restore_row)
@@ -4696,6 +4724,8 @@ def build_workspace(w, Canvas, BRAND_ICON):
     w.stage_timeline.overlay_action.connect(lambda oid,action: w.overlay_action(oid,action))
     w.stage_timeline.overlay_dropped.connect(lambda path,seconds: w.add_overlay_picture(path,at=seconds))
     w.stage_timeline.element_clicked.connect(lambda k: w.timeline_element_clicked(k))
+    w.stage_timeline.second_changed.connect(lambda k: w.second_element_changed(k))
+    w.stage_timeline.match_camera.connect(lambda: w.match_camera())
     w.stage_timeline.move_clicked.connect(lambda k: w.edit_camera_move(k))
     w.stage_timeline.move_shift.connect(lambda k,shift: w.shift_camera_move(k,shift))
     w.stage_timeline.element_camera_clicked.connect(lambda k: w.edit_element_camera(k))

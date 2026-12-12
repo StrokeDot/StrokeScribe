@@ -5139,6 +5139,38 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         self.clear_frames(); self.refresh()
         self.status.setText(f'Element {k+1}: the camera looks where you set it'+(' (the whole page).' if chosen is None else '.'))
 
+    def second_element_changed(self,k):
+        """Ctrl+click on another element's block (-1: not chosen any more)."""
+        if 0<=k<len(self.scenes):
+            self.status.setText(f'Elements {self.scene_index+1} and {k+1} are selected. Match camera (right-click, or the '
+                                f'Camera panel) gives element {k+1} the camera of element {self.scene_index+1}.')
+
+    def match_camera(self):
+        """The user: two elements selected, Match camera: the second one (Ctrl+click) gets the
+        camera of the first one, and its picture comes along (board.match_camera)."""
+        import board
+        if not self.drawing or self._artwork_busy(): return False
+        a,b=self.scene_index,self.stage_timeline.second_scene
+        if b is None or a==b or not (0<=a<len(self.scenes) and 0<=b<len(self.scenes)):
+            text=('Match camera needs two elements: in Whole video, click the one that has the camera you want, '
+                  'then Ctrl+click the one that should get it.')
+            self.status.setText(text); notify(self,text,'warning',6)
+            return False
+        aspect=self.board_aspect(); places=self.edited_place()
+        views=board.views(self.scenes,self.board_frames(),places)
+        if board.same_view(views[a],views[b]):
+            text=f'Elements {a+1} and {b+1} already have the same camera.'
+            self.status.setText(text); notify(self,text,'info',4)
+            return False
+        self.store_scene(thumbnail=False)
+        self.record_structure('match camera')
+        board.match_camera(self.scenes,a,b,aspect,places)
+        self.project_changes.mark_changed()
+        self._scene_cache={}; self._base_cache=OrderedDict(); self.__dict__.pop('_memo',None)
+        self.clear_frames(); self.fill_scenes(); self.refresh()
+        self.status.setText(f'Element {b+1} now has the same camera as element {a+1}. Ctrl+Z undoes it.')
+        return True
+
     def add_element_menu(self,same_spot=False,button=None,at=None):
         """'+ Add element' / '+ Same spot': what the new element is (like VideoScribe, it
         does not start as a copy of the one before)."""
