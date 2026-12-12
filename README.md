@@ -316,7 +316,7 @@ The right rail now has three panels where Animation was:
 
 - **The selected range can be changed, like Filmora:** drag its handles on the ruler to make it
   start earlier or end later (they snap to element starts and ends and to the playhead), or drag
-  the bar between them to move the whole range. **I** / **O** set its start / end at the playhead.
+  with Shift between them to move the whole range (without Shift the ruler moves the playhead). **I** / **O** set its start / end at the playhead.
 - **Faster export:** the WebM is now encoded while the frames are drawn (each frame goes
   straight to FFmpeg), instead of after all frames were saved as PNGs and read back. Same encoder
   settings and the same pixels: the video is identical. A test export took 22 s instead of 41 s;

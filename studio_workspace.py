@@ -1233,9 +1233,10 @@ class StageTimeline(QFrame):
             span=(min(a,b),max(a,b)) if abs(b-a)>1e-3 else None
         self.clip_range=span; self.update()
 
-    def _range_grab(self, pos):
+    def _range_grab(self, pos, shift=False):
         """exp.26 (the user: the range can be changed, like Filmora): on the ruler, near an end of
-        the range: 'a' (its start) / 'b' (its end); on the bar between them: 'move'."""
+        the range: 'a' (its start) / 'b' (its end). Between them the ruler moves the playhead, as
+        everywhere (the user: with a range it could not be clicked); with Shift: 'move'."""
         span=self.clip_range if self.items else None
         if span is None or self.locked: return None
         ruler_h=self._rows()[0]
@@ -1243,7 +1244,7 @@ class StageTimeline(QFrame):
         xa,xb=self._x(span[0]),self._x(span[1])
         if abs(pos.x()-xa)<=7: return 'a'
         if abs(pos.x()-xb)<=7: return 'b'
-        if xa<pos.x()<xb: return 'move'
+        if shift and xa<pos.x()<xb: return 'move'
         return None
 
     def _snap_range(self, sec):
@@ -1871,9 +1872,10 @@ class StageTimeline(QFrame):
         if self.locked:
             event.accept(); return
         pos=event.position()
-        grab=self._range_grab(pos) if event.button()==Qt.MouseButton.LeftButton else None
+        shift=bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        grab=self._range_grab(pos,shift) if event.button()==Qt.MouseButton.LeftButton else None
         if grab is not None:              # exp.26: a range edge (or the range bar) on the ruler
-            self._drag=('range',grab,self._sec(pos.x()),self.clip_range)
+            self._drag=('range',grab,self._sec(pos.x()),self.clip_range); self._range_x0=pos.x()
             self.setCursor(Qt.CursorShape.SizeHorCursor if grab!='move' else Qt.CursorShape.ClosedHandCursor)
             event.accept(); return
         if self._bg_shown() and self._bg_row().adjusted(0,-2,0,2).contains(pos) and pos.x()>=self.LEFT:
@@ -2113,9 +2115,10 @@ class StageTimeline(QFrame):
             event.accept(); return
         pos=event.position()
         if self._drag and self._drag[0]=='range':
-            self._drag_range(pos.x()); event.accept(); return
+            if abs(pos.x()-self._range_x0)>=3 or self.clip_range!=self._drag[3]: self._drag_range(pos.x())
+            event.accept(); return
         if not event.buttons() and self.clip_range is not None:
-            grab=self._range_grab(pos)             # exp.26: show that the range can be dragged
+            grab=self._range_grab(pos,bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))   # exp.26: show that the range can be dragged
             if grab is not None:
                 self.setCursor(Qt.CursorShape.SizeHorCursor if grab!='move' else Qt.CursorShape.OpenHandCursor)
                 self._range_hover=True; event.accept(); return
@@ -2356,7 +2359,9 @@ class StageTimeline(QFrame):
 
     def mouseReleaseEvent(self,event):
         if self._drag and self._drag[0]=='range':
-            self._drag_range(event.position().x())
+            x=event.position().x()
+            if abs(x-self._range_x0)<3 and self.clip_range==self._drag[3]: self._seek(x)   # a click: the playhead
+            else: self._drag_range(x)
             self._drag=None; self.unsetCursor(); self.update()
             event.accept(); return
         if self._drag and self._drag[0]=='bgend':

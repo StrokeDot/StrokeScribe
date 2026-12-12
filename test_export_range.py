@@ -81,10 +81,9 @@ class ExportRange(unittest.TestCase):
         t.resize(1400, t.height()); self.settle()
         y = t._rows()[0] - 6
 
-        def drag(x0, x1):
+        def drag(x0, x1, keys=Qt.KeyboardModifier.NoModifier):
             def ev(kind, x, buttons):
-                return QMouseEvent(kind, QPointF(x, y), QPointF(x, y), Qt.MouseButton.LeftButton, buttons,
-                                   Qt.KeyboardModifier.NoModifier)
+                return QMouseEvent(kind, QPointF(x, y), QPointF(x, y), Qt.MouseButton.LeftButton, buttons, keys)
             t.mousePressEvent(ev(QMouseEvent.Type.MouseButtonPress, x0, Qt.MouseButton.LeftButton))
             t.mouseMoveEvent(ev(QMouseEvent.Type.MouseMove, (x0 + x1) / 2, Qt.MouseButton.LeftButton))
             t.mouseReleaseEvent(ev(QMouseEvent.Type.MouseButtonRelease, x1, Qt.MouseButton.NoButton))
@@ -96,7 +95,14 @@ class ExportRange(unittest.TestCase):
         self.assertLess(t.clip_range[0], 1.6)
         before = t.clip_range
         mid = t._x((before[0] + before[1]) / 2)
-        drag(mid, mid + t._px_per_sec() * .73)        # the bar between them: moved, same length
+        for x in (mid, t._x(before[0]) + 1, t._x(before[1]) - 1):      # a click: the playhead goes there
+            drag(x, x)
+            self.assertEqual(t.clip_range, before)
+            self.assertAlmostEqual(t.slider.value() / 1000 * t.total(), t._sec(x), delta=.02)
+        drag(mid, mid + 40)                           # dragged between them: the playhead, not the range
+        self.assertEqual(t.clip_range, before)
+        self.assertAlmostEqual(t.slider.value() / 1000 * t.total(), t._sec(mid + 20), delta=.02)   # (its last move)
+        drag(mid, mid + t._px_per_sec() * .73, Qt.KeyboardModifier.ShiftModifier)   # Shift: moved, same length
         after = t.clip_range
         self.assertAlmostEqual(after[1] - after[0], before[1] - before[0], places=6)
         self.assertGreater(after[0], before[0])
