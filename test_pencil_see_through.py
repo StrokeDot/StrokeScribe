@@ -43,24 +43,49 @@ class PencilSeeThrough(unittest.TestCase):
         self.assertGreater(self.frame(.3)[..., 3].sum(), 0)
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class LooksDiffer(unittest.TestCase):
-    def test_smooth_brush_and_ink_look_different(self):
-        """exp.72 (the user: Smooth brush and Ink appearance were the same): Ink leaves many more
-        half-painted, grainy points along its edge than Smooth brush."""
-        from PIL import Image, ImageFilter
+    def test_the_three_looks_differ_in_every_paint_mode(self):
+        """exp.72 (the user: "they're all the same"): Hand drawing ignored the Paint look, and Classic
+        and Smooth differed only in a spot at the brush. Seen at the preview's small size."""
+        from PIL import Image, ImageDraw
         import adaptive_hand as ah
         from engine import Drawing, Stroke
-        rng = np.random.default_rng(3)
-        im = Image.fromarray((rng.random((300, 450, 3)) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(8))
-        image = ah.qimage(im.convert('RGBA'))
-        d = Drawing([Stroke('o', [(0, 0), (450, 0), (450, 300), (0, 300), (0, 0)], width=2),
-                     Stroke('l', [(440, 290), (442, 290)], width=2)], (0, 0, 450, 300), [])
-        d.source_kind = 'image'; d.paint_method = 'painter'
-        plan = ah.plan_for(d, image, .14, .55)
-        part = lambda look: ((lambda a: ((a > 10) & (a < 245)).mean())(
-            np.asarray(ah._plan_alpha(plan, 'painter', look, image, .5), float)))
-        self.assertGreater(part('ink'), 2.5 * part('smooth'))
+        im = Image.new('RGBA', (450, 300), (70, 120, 190, 255)); p = ImageDraw.Draw(im)
+        p.ellipse((120, 50, 320, 250), fill=(225, 170, 120, 255))
+        image = ah.qimage(im)
+        for mode in ah.PENCIL_METHODS:
+            d = Drawing([Stroke('o', [(0, 0), (450, 0), (450, 300), (0, 300), (0, 0)], width=2),
+                         Stroke('l', [(440, 290), (442, 290)], width=2)], (0, 0, 450, 300), [])
+            d.source_kind = 'image'; d.paint_method = mode
+            plan = ah.plan_for(d, image, .14, .55)
+            at = lambda look, t: np.asarray(ah._plan_alpha(plan, mode, look, image, t).resize((300, 200)), float)
+            for a, b in (('classic', 'smooth'), ('classic', 'ink'), ('smooth', 'ink')):
+                differs = np.mean([(np.abs(at(a, t) - at(b, t)) > 50).mean() for t in (.3, .5, .7)])
+                self.assertGreater(differs, .02, (mode, a, b))
+            for look in ('smooth', 'ink'):
+                raw = lambda t: np.asarray(ah._plan_alpha(plan, mode, look, image, t), float)
+                self.assertTrue((raw(.7) >= raw(.5) - 1).all(), (mode, look))     # never un-paints
+                self.assertEqual(raw(.98).min(), 255)                                        # complete at the end
+
+
+class NeverLighter(unittest.TestCase):
+    def test_base_layer_does_not_let_the_paper_through_the_sketch(self):
+        """exp.72 (the user: "from the first stage to the second the image became lighter"): where the
+        picture is sketched it stays as solid through the base layer and the finishing layer."""
+        from PIL import Image
+        import adaptive_hand as ah
+        from engine import Drawing, Stroke
+        from image_painting import paint_frame
+        image = ah.qimage(Image.new('RGBA', (160, 120), (40, 70, 150, 255)))
+        for look in ah.PAINT_LOOKS.values():
+            d = Drawing([Stroke('o', [(4, 4), (156, 4), (156, 116), (4, 116), (4, 4)], width=2),
+                         Stroke('l', [(150, 110), (152, 110)], width=2)], (0, 0, 160, 120), [])
+            d.source_kind = 'image'; d.paint_method = 'painter'; d.paint_look = look
+            ah.apply_pencil(d, 'rows+zigzag')
+            solid = [pixels(paint_frame(d, image, 320, 240, t, 1., .1, .5, None, .18, (.1, .1), False))[60:180, 100:220, 3].min()
+                     for t in (.34, .45, .55, .66, .8, .95, 1.)]
+            self.assertGreater(min(solid), 248, (look, solid))
+
+
+if __name__ == '__main__':
+    unittest.main()

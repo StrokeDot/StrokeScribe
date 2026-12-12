@@ -7414,8 +7414,9 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             if result and dialog.chosen and allowed(dialog.chosen):
                 combo.setCurrentIndex(combo.findText(dialog.chosen))
                 self.paint_look.setCurrentText(dialog.look)       # exp.181: chosen in the picker
-                self.pencil_first.setCurrentText(dialog.sketch)   # exp.72: the layers are chosen there too
-                self.paint_finish.setCurrentText(dialog.finish)
+                sketch,finish=dialog.extra_layers()
+                self.pencil_first.setCurrentText(sketch)   # exp.72: the layers are chosen there too
+                self.paint_finish.setCurrentText(finish)
                 if dialog.uses_parts() and dialog.parts_changed():
                     self.set_ai_parts(dialog.ai_labels if dialog.parts=='ai' else None)   # exp.184
             self.paint_mode_dialog=None

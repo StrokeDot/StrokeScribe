@@ -3797,8 +3797,8 @@ def build_workspace(w, Canvas, BRAND_ICON):
     from adaptive_hand import PAINT_LOOKS
     w.paint_look=QComboBox(); w.paint_look.addItems(list(PAINT_LOOKS))
     w.paint_look.setToolTip('Classic: the picture appears in small patches where the brush passes. '
-                            'Smooth brush: a smooth, clean edge that follows the brush. '
-                            'Ink appearance: the paint soaks in like ink, with a ragged, grainy edge.')
+                            'Smooth brush: a wide, soft edge, like an airbrush. '
+                            'Ink appearance: the paint bleeds into the paper with blotchy edges; it starts pale and deepens.')
     a2.addRow('Paint look',w.paint_look)
     # exp.2 (the user: "pencil first, then colour"): a pencil pass before the colour
     # exp.72 (the user liked a pencil pass drawn another way than the colour, e.g. Hand drawing
@@ -3833,7 +3833,7 @@ def build_workspace(w, Canvas, BRAND_ICON):
             if w.paint_finish.currentText()!='Off':
                 layers.append(f'Finishing layer ({short(w.paint_finish.currentText())})')
         w.paint_layers_note.setText(' → '.join(layers) if len(layers)>1 else
-                                    'Base layer only. Click Paint mode to add a pencil sketch or a finishing layer.')
+                                    'One layer. For a pencil sketch or a finishing layer, click Paint mode and choose Advanced.')
     w.show_paint_layers=show_paint_layers
     for _box in (w.reveal_mode,w.pencil_first,w.paint_finish): _box.currentIndexChanged.connect(show_paint_layers)
     show_paint_layers()

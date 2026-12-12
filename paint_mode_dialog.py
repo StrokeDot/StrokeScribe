@@ -153,6 +153,18 @@ class PaintModeDialog(QDialog):
         self._playing = None        # the key of the preview being shown or prepared
         outer = QVBoxLayout(self)
         from PySide6.QtWidgets import QButtonGroup, QPushButton
+        # exp.72 (the user): Simple: the whole picture in one paint mode. Advanced: the three layers.
+        level_row = QHBoxLayout(); outer.addLayout(level_row)
+        self.level_group = QButtonGroup(self); self.level_buttons = {}
+        self.advanced = self.sketch != OFF or self.finish != OFF
+        for on, name, tip in ((False, 'Simple', 'The whole picture is painted once, in one paint mode.'),
+                              (True, 'Advanced', 'Build the painting in layers: a pencil sketch, a base layer '
+                                                 'and a finishing layer.')):
+            button = QPushButton(name); button.setCheckable(True); button.setToolTip(tip)
+            button.setChecked(on == self.advanced); button.setAutoDefault(False)
+            button.clicked.connect(lambda checked=False, on=on: self.set_advanced(on))
+            self.level_group.addButton(button); level_row.addWidget(button); self.level_buttons[on] = button
+        level_row.addStretch(1)
         layer_row = QHBoxLayout(); outer.addLayout(layer_row)
         self.layer_group = QButtonGroup(self); self.layer_buttons = {}
         for key, name, tip in LAYERS:
@@ -227,6 +239,16 @@ class PaintModeDialog(QDialog):
         self.resize(900, 540)
 
     # ------------------------------------------------------------ choosing
+    def set_advanced(self, on):
+        """Simple or Advanced. The layers chosen in Advanced are remembered while the window is open."""
+        self.advanced = bool(on)
+        self.level_buttons[self.advanced].setChecked(True)
+        self.show_layer('base')
+
+    def extra_layers(self):
+        """(pencil sketch, finishing layer) that are used: both Off in Simple."""
+        return (self.sketch, self.finish) if self.advanced else (OFF, OFF)
+
     def value(self):
         """The choice of the listed layer."""
         return {'sketch': self.sketch, 'base': self.chosen, 'finish': self.finish}[self.layer]
@@ -246,7 +268,9 @@ class PaintModeDialog(QDialog):
         """List the choices of one layer; the preview keeps showing all layers together."""
         self.layer = layer
         self.layer_buttons[layer].setChecked(True)
-        self.layer_note.setText(next(about for key, _, about in LAYERS if key == layer))
+        for button in self.layer_buttons.values(): button.setVisible(self.advanced)
+        self.layer_note.setText(next(about for key, _, about in LAYERS if key == layer) if self.advanced
+                                else 'The whole picture is painted once, in the paint mode you choose.')
         value = self.value()
         self.list.blockSignals(True)
         self.list.clear(); self.items = {}
@@ -283,7 +307,7 @@ class PaintModeDialog(QDialog):
             self.start_preview(self.chosen)
 
     def uses_parts(self):
-        return self.chosen in WITH_PARTS or (self.chosen != BRUSH and self.sketch in WITH_PARTS)
+        return self.chosen in WITH_PARTS or (self.chosen != BRUSH and self.extra_layers()[0] in WITH_PARTS)
 
     def set_parts(self, key):
         if key == 'ai' and self.ai_labels is None:
@@ -303,7 +327,7 @@ class PaintModeDialog(QDialog):
             (self._parts_start[0], self._parts_start[1] if self._parts_start[0] == 'ai' else None)
 
     def _key(self):
-        return (self.chosen, self.look, self.parts if self.uses_parts() else '', self.sketch, self.finish)
+        return (self.chosen, self.look, self.parts if self.uses_parts() else '', *self.extra_layers())
 
     def _with_parts(self, make):
         """make() with this window's Parts on the element (only while it is made)."""
@@ -339,8 +363,9 @@ class PaintModeDialog(QDialog):
         w = self.window_
         if getattr(w, 'drawing', None) is None:
             return None, 'Add a picture to see a preview here.'
+        sketch, finish = self.extra_layers()
         options = w.options(overrides={'reveal_mode': mode, 'paint_look': self.look,
-                                       'pencil_first': self.sketch, 'paint_finish': self.finish})
+                                       'pencil_first': sketch, 'paint_finish': finish})
         if options.get('final_image') is None:
             return None, 'This element has no colours to paint, so there is nothing to preview.'
         from frame_render import timeline_seconds

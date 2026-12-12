@@ -27,6 +27,10 @@ class PaintLayers(unittest.TestCase):
 
     def test_layers_are_chosen_in_one_window(self):
         w = self.w; d = self.open()
+        self.assertFalse(d.advanced)                              # one layer: opens in Simple
+        self.assertFalse(d.layer_buttons['finish'].isVisible())
+        d.level_buttons[True].click()
+        self.assertTrue(d.layer_buttons['finish'].isVisible())
         self.pick(d, 'base', PAINTER); self.pick(d, 'finish', 'Zigzag sweep'); self.pick(d, 'sketch', HAND)
         self.assertEqual(d.chosen, PAINTER)                       # the other layers leave the base alone
         self.assertIn('Zigzag', d.layer_buttons['finish'].text())
@@ -36,9 +40,19 @@ class PaintLayers(unittest.TestCase):
         self.assertEqual(w.options()['pencil_first'], 'strokes+zigzag')
         self.assertIn('Finishing layer (Zigzag)', w.paint_layers_note.text())
         d = self.open()                                           # opens with what is used
+        self.assertTrue(d.advanced)
         self.assertEqual((d.sketch, d.finish), (HAND, 'Zigzag sweep'))
         self.pick(d, 'finish', 'Off'); d.reject(); APP.processEvents()
         self.assertEqual(w.paint_finish.currentText(), 'Zigzag sweep')      # Cancel keeps it
+
+    def test_simple_uses_one_layer_and_going_back_restores_the_others(self):
+        w = self.w; w.paint_finish.setCurrentText('Zigzag sweep'); d = self.open()
+        d.level_buttons[False].click()
+        self.assertEqual(d.extra_layers(), ('Off', 'Off'))
+        d.level_buttons[True].click()
+        self.assertEqual(d.extra_layers(), ('Off', 'Zigzag sweep'))          # not lost
+        d.level_buttons[False].click(); d.accept(); APP.processEvents()
+        self.assertEqual(w.paint_finish.currentText(), 'Off')
 
     def test_every_choice_is_one_the_setting_has(self):
         d = self.open()
@@ -51,7 +65,7 @@ class PaintLayers(unittest.TestCase):
         d = self.open(); seen = {}
         self.w.drawing = self.w.drawing or object()
         self.w.options = lambda overrides=None: seen.update(overrides) or {}
-        d.sketch, d.finish = HAND, 'Zigzag sweep'
+        d.set_advanced(True); d.sketch, d.finish = HAND, 'Zigzag sweep'
         d.preview_plan(PAINTER)
         self.assertEqual((seen['pencil_first'], seen['paint_finish']), (HAND, 'Zigzag sweep'))
         del self.w.options
