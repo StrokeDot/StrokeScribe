@@ -1,6 +1,9 @@
 """The Paint mode picker: a bigger window than a dropdown, with the modes grouped,
 a short description of each, and a live preview on the element being edited.
 
+exp.72: its layers too (pencil sketch, base layer, finishing layer), each with its own list and
+one preview of the whole painting.
+
 The modes themselves (and the Paint mode list's order, which projects and menus
 rely on) are unchanged; this only presents them.
 """
@@ -56,13 +59,29 @@ DESCRIPTIONS = {text: about for _, modes in GROUPS for text, about in modes}
 SHORT = {'Adaptive Hand Painting': 'Adaptive', 'Adaptive — Short up/down strokes': 'Adaptive, short strokes',
          'Painter — real parts, strokes follow the shape': 'Painter', 'Zigzag sweep': 'Zigzag',
          'Top to bottom (rows)': 'Top to bottom', 'Left to right (columns)': 'Left to right',
-         'Brush painting': 'Brush', 'Hand drawing — real strokes and lines': 'Hand drawing'}
+         'Brush painting': 'Brush', 'Same as Paint mode': 'Same as base layer',
+         'Hand drawing — real strokes and lines': 'Hand drawing'}
 
 
 PAINTER = 'Painter — real parts, strokes follow the shape'
 HAND_DRAWING = 'Hand drawing — real strokes and lines'
 # exp.2 (the user): Hand drawing draws Painter's parts too, so both offer the Parts choice
 WITH_PARTS = (PAINTER, HAND_DRAWING)
+
+# exp.72 (the user: "add the two modes inside one interface… so it's more clear"): the layers of
+# the painting, in the order they are painted. (key, name, what it is).
+LAYERS = (
+    ('sketch', 'Pencil sketch', 'Optional. The picture is first sketched in grey pencil; the paint then covers it.'),
+    ('base', 'Base layer', 'The first layer of colour: how the hand paints the picture.'),
+    ('finish', 'Finishing layer', 'Optional. The base layer is painted lighter, then the hand passes over the whole '
+                                  'picture once more and brings it to full colour.'),
+)
+OFF, SAME = 'Off', 'Same as Paint mode'          # as the settings are saved in projects
+SWEEPS = ('Zigzag sweep', 'Top to bottom (rows)', 'Left to right (columns)')
+BRUSH = 'Brush painting'
+LAYER_ABOUT = {('sketch', OFF): 'No sketch: the painting starts with the base layer.',
+               ('sketch', SAME): 'The pencil sketch is drawn the same way as the base layer is painted.',
+               ('finish', OFF): 'No finishing layer: the base layer is painted in full colour.'}
 
 
 def short(text):
@@ -74,6 +93,7 @@ PREVIEW_WIDTH = 400
 PREVIEW_FRAMES = 48
 FRAME_MS = 125
 HOLD_FRAMES = 8
+KEEP_PREVIEWS = 10            # finished previews kept in memory (the oldest go first)
 
 
 _KEEP = []                    # route workers of closed windows, until they finish
@@ -110,12 +130,17 @@ class RouteWorker(QThread):
 class PaintModeDialog(QDialog):
     """Choose a paint mode. `allowed(text)` says whether a mode can be used for this element."""
 
-    def __init__(self, window, current, allowed=lambda text: True, look='Classic'):
+    def __init__(self, window, current, allowed=lambda text: True, look='Classic',
+                 sketch=OFF, finish=OFF):
         super().__init__(window)
         self.setWindowTitle('Paint mode')
         self.setObjectName('paintModeDialog')
         self.window_ = window
-        self.chosen = current
+        self.chosen = current      # the base layer (the Paint mode)
+        self.sketch = sketch or OFF
+        self.finish = finish or OFF
+        self.layer = 'base'        # the layer whose choices are listed
+        self.allowed = allowed
         self.look = look            # exp.181: Paint look, chosen here too (with the preview)
         # exp.184: Painter's parts, previewed here before they are used: 'colour' or 'ai'.
         drawing = getattr(window, 'drawing', None)
@@ -125,7 +150,18 @@ class PaintModeDialog(QDialog):
         self._frames = {}           # (mode, look) -> [QPixmap]
         self._pending = None        # (mode, [fractions], index)
         self._shown = 0
+        self._playing = None        # the key of the preview being shown or prepared
         outer = QVBoxLayout(self)
+        from PySide6.QtWidgets import QButtonGroup, QPushButton
+        layer_row = QHBoxLayout(); outer.addLayout(layer_row)
+        self.layer_group = QButtonGroup(self); self.layer_buttons = {}
+        for key, name, tip in LAYERS:
+            button = QPushButton(name); button.setCheckable(True); button.setToolTip(tip)
+            button.setChecked(key == self.layer); button.setAutoDefault(False)
+            button.clicked.connect(lambda checked=False, k=key: self.show_layer(k))
+            self.layer_group.addButton(button); layer_row.addWidget(button, 1); self.layer_buttons[key] = button
+        self.layer_note = QLabel(); self.layer_note.setWordWrap(True); self.layer_note.setObjectName('note')
+        outer.addWidget(self.layer_note)
         body = QHBoxLayout(); outer.addLayout(body, 1)
         self.list = QListWidget(); self.list.setMinimumWidth(340)
         self.list.setWordWrap(True)
@@ -141,7 +177,6 @@ class PaintModeDialog(QDialog):
         self.preview.setMinimumSize(PREVIEW_WIDTH, round(PREVIEW_WIDTH * 9 / 16))
         side.addWidget(self.preview, 1)
         self.preview.mousePressEvent = lambda event: self.toggle_pause()    # click the preview: pause / play
-        from PySide6.QtWidgets import QPushButton
         controls = QHBoxLayout(); side.addLayout(controls)
         self.pause_button = QPushButton('Pause')
         self.pause_button.setToolTip('Pause or play the preview (or click the preview).')
@@ -156,20 +191,19 @@ class PaintModeDialog(QDialog):
                                ('ai', 'AI parts', 'The AI finds the real objects (a face, a hat, a chair) and Painter '
                                                   'paints object by object. The first time it downloads the AI (about '
                                                   '2.4 GB).')):
-            button = QPushButton(name); button.setCheckable(True); button.setObjectName('subtle')
+            button = QPushButton(name); button.setCheckable(True)
             button.setToolTip(tip); button.setChecked(key == self.parts)
             button.clicked.connect(lambda checked=False, k=key: self.set_parts(k))
             parts_row.addWidget(button); self.parts_buttons[key] = button
         parts_row.addStretch(1)
         # exp.181 (the user: "Paint look should be in the paint mode, showing the styles"):
         # how the paint appears where the brush passes, with the preview.
-        from PySide6.QtWidgets import QButtonGroup
         from adaptive_hand import PAINT_LOOKS
         controls.addWidget(QLabel('Paint look'))
         self.look_group = QButtonGroup(self)
         self.look_buttons = {}
         for name in PAINT_LOOKS:
-            button = QPushButton(name); button.setCheckable(True); button.setObjectName('subtle')
+            button = QPushButton(name); button.setCheckable(True)
             button.setChecked(name == look)
             self.look_group.addButton(button)
             button.clicked.connect(lambda checked=False, n=name: self.set_look(n))
@@ -178,47 +212,78 @@ class PaintModeDialog(QDialog):
         self.note = QLabel(''); self.note.setWordWrap(True); self.note.setObjectName('caption')
         side.addWidget(self.note)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Ok).setText('Use this mode')
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText('Apply')
         buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject)
         outer.addWidget(buttons)
         self.items = {}
-        for group, modes in GROUPS:
-            # exp.181 (the user: "Brush painting doesn't do anything"): a mode this element
-            # cannot use is not listed (Brush painting is for SVG pictures only).
-            usable = [text for text, _ in modes if allowed(text)]
-            if not usable:
-                continue
-            header = QListWidgetItem(group)
-            header.setFlags(Qt.ItemFlag.NoItemFlags)
-            font = header.font(); font.setBold(True); font.setPointSizeF(font.pointSizeF() * .85); header.setFont(font)
-            self.list.addItem(header)
-            for text in usable:
-                item = QListWidgetItem('    ' + short(text))
-                item.setData(Qt.ItemDataRole.UserRole, text)
-                self.list.addItem(item)
-                self.items[text] = item
         self.list.currentItemChanged.connect(lambda item, _old: self.select(item))
-        self.list.itemDoubleClicked.connect(lambda item: self.accept() if self.chosen == item.data(Qt.ItemDataRole.UserRole) else None)
+        self.list.itemDoubleClicked.connect(lambda item: self.accept() if self.value() == item.data(Qt.ItemDataRole.UserRole) else None)
         self.render_timer = QTimer(self); self.render_timer.setInterval(0)
         self.render_timer.timeout.connect(self.render_next)
         self.play_timer = QTimer(self); self.play_timer.setInterval(FRAME_MS)
         self._workers = []          # route workers still running (kept until they finish)
         self.play_timer.timeout.connect(self.play_next)
-        start = self.items.get(current) or next(iter(self.items.values()))
-        self.list.setCurrentItem(start)
-        self.resize(900, 480)
+        self.show_layer('base')
+        self.resize(900, 540)
 
     # ------------------------------------------------------------ choosing
+    def value(self):
+        """The choice of the listed layer."""
+        return {'sketch': self.sketch, 'base': self.chosen, 'finish': self.finish}[self.layer]
+
+    def layer_choices(self, layer):
+        """[(group title or None, [mode texts])] of a layer."""
+        # exp.181 (the user: "Brush painting doesn't do anything"): a mode this element
+        # cannot use is not listed (Brush painting is for SVG pictures only).
+        groups = [(title, [t for t, _ in modes if self.allowed(t)]) for title, modes in GROUPS]
+        if layer == 'sketch':
+            groups = [(None, [OFF, SAME])] + [(g, [t for t in modes if t != BRUSH]) for g, modes in groups]
+        elif layer == 'finish':
+            groups = [(None, [OFF])] + [(g, [t for t in modes if t in SWEEPS]) for g, modes in groups]
+        return [(g, modes) for g, modes in groups if modes]
+
+    def show_layer(self, layer):
+        """List the choices of one layer; the preview keeps showing all layers together."""
+        self.layer = layer
+        self.layer_buttons[layer].setChecked(True)
+        self.layer_note.setText(next(about for key, _, about in LAYERS if key == layer))
+        value = self.value()
+        self.list.blockSignals(True)
+        self.list.clear(); self.items = {}
+        for group, modes in self.layer_choices(layer):
+            if group:
+                header = QListWidgetItem(group)
+                header.setFlags(Qt.ItemFlag.NoItemFlags)
+                font = header.font(); font.setBold(True); font.setPointSizeF(font.pointSizeF() * .85); header.setFont(font)
+                self.list.addItem(header)
+            for text in modes:
+                item = QListWidgetItem(('    ' if group else '') + short(text))
+                item.setData(Qt.ItemDataRole.UserRole, text)
+                self.list.addItem(item)
+                self.items[text] = item
+        item = self.items.get(value) or next(iter(self.items.values()))
+        self.list.setCurrentItem(item)
+        self.list.blockSignals(False)
+        self.select(item)
+
     def select(self, item):
         mode = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
         if not mode:
             return
-        self.chosen = mode
+        setattr(self, {'sketch': 'sketch', 'base': 'chosen', 'finish': 'finish'}[self.layer], mode)
         self.title.setText(short(mode))
+        self.about.setText(LAYER_ABOUT.get((self.layer, mode)) or DESCRIPTIONS.get(mode, ''))
+        for key, name, _ in LAYERS:
+            button = self.layer_buttons[key]
+            button.setText(f"{name}:  {short({'sketch': self.sketch, 'base': self.chosen, 'finish': self.finish}[key])}")
+            button.setEnabled(key == 'base' or self.chosen != BRUSH)      # Brush painting has one layer only
         for widget in [self.parts_label, *self.parts_buttons.values()]:
-            widget.setVisible(mode in WITH_PARTS)         # Painter's parts (Hand drawing uses them too)
-        self.about.setText(DESCRIPTIONS.get(mode, ''))
-        self.start_preview(mode)
+            widget.setVisible(self.uses_parts())         # Painter's parts (Hand drawing uses them too)
+        if self._key() != self._playing:                 # another layer listed, nothing changed: it plays on
+            self.start_preview(self.chosen)
+
+    def uses_parts(self):
+        return self.chosen in WITH_PARTS or (self.chosen != BRUSH and self.sketch in WITH_PARTS)
 
     def set_parts(self, key):
         if key == 'ai' and self.ai_labels is None:
@@ -238,12 +303,12 @@ class PaintModeDialog(QDialog):
             (self._parts_start[0], self._parts_start[1] if self._parts_start[0] == 'ai' else None)
 
     def _key(self):
-        return (self.chosen, self.look, self.parts if self.chosen in WITH_PARTS else '')
+        return (self.chosen, self.look, self.parts if self.uses_parts() else '', self.sketch, self.finish)
 
-    def _with_parts(self, mode, make):
+    def _with_parts(self, make):
         """make() with this window's Parts on the element (only while it is made)."""
         drawing = self.window_.drawing
-        if mode not in WITH_PARTS or drawing is None:
+        if not self.uses_parts() or drawing is None:
             return make()
         import hashlib
         names = ('ai_parts_image', 'ai_parts_digest', 'ai_parts_count')
@@ -274,7 +339,8 @@ class PaintModeDialog(QDialog):
         w = self.window_
         if getattr(w, 'drawing', None) is None:
             return None, 'Add a picture to see a preview here.'
-        options = w.options(overrides={'reveal_mode': mode, 'paint_look': self.look})
+        options = w.options(overrides={'reveal_mode': mode, 'paint_look': self.look,
+                                       'pencil_first': self.sketch, 'paint_finish': self.finish})
         if options.get('final_image') is None:
             return None, 'This element has no colours to paint, so there is nothing to preview.'
         from frame_render import timeline_seconds
@@ -292,7 +358,7 @@ class PaintModeDialog(QDialog):
     def start_preview(self, mode):
         self.play_timer.stop(); self.render_timer.stop()
         self._shown = 0
-        key = (mode, self.look, self.parts if mode in WITH_PARTS else '')
+        key = self._playing = self._key()
         if key in self._frames and len(self._frames[key]) == PREVIEW_FRAMES:
             self.note.setText('')
             self.play(); return
@@ -303,10 +369,12 @@ class PaintModeDialog(QDialog):
         if options is None:
             self.preview.clear(); self.preview.setText(fractions); self.note.setText(''); return
         self._frames[key] = []
+        for old in [k for k in self._frames if k != key][:-(KEEP_PREVIEWS - 1)]:
+            del self._frames[old]
         self._pending = (key, options, fractions)
         self.preview.setText('Preparing the preview…')
-        self.note.setText('Planning the brush route for this mode… the window stays free meanwhile.')
-        worker = RouteWorker(self.window_.drawing, options, self._parts_attrs(mode))
+        self.note.setText('Planning the brush route… the window stays free meanwhile.')
+        worker = RouteWorker(self.window_.drawing, options, self._parts_attrs())
         self._workers.append(worker)
 
         def planned(worker=worker, key=key):
@@ -320,9 +388,9 @@ class PaintModeDialog(QDialog):
         worker.finished.connect(planned)
         worker.start()
 
-    def _parts_attrs(self, mode):
+    def _parts_attrs(self):
         """The Parts this window previews, as element attributes (see _with_parts)."""
-        if mode not in WITH_PARTS or self.parts != 'ai' or self.ai_labels is None:
+        if not self.uses_parts() or self.parts != 'ai' or self.ai_labels is None:
             return {}
         import hashlib
         return dict(ai_parts_image=self.ai_labels, ai_parts_digest=hashlib.sha1(self.ai_labels.tobytes()).hexdigest(),
@@ -340,7 +408,7 @@ class PaintModeDialog(QDialog):
             return
         from frame_render import compose_frame
         try:
-            image = self._with_parts(key[0], lambda: compose_frame(self.window_.drawing, fractions[len(frames)], options))
+            image = self._with_parts(lambda: compose_frame(self.window_.drawing, fractions[len(frames)], options))
         except Exception as exc:
             self.render_timer.stop(); self._pending = None
             self.preview.setText(f'No preview: {exc}'); return

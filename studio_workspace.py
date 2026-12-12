@@ -3809,7 +3809,7 @@ def build_workspace(w, Canvas, BRAND_ICON):
                              'Adaptive — Short up/down strokes','Zigzag sweep','Top to bottom (rows)',
                              'Left to right (columns)'])
     w.pencil_first.setToolTip('Sketch the picture in grey pencil first, then paint the colour over it with the '
-                              'Paint mode. Choose how the pencil sketch is drawn; it takes half the paint time.')
+                              'Paint mode. Choose how the pencil sketch is drawn; it takes a third of the paint time.')
     a2.addRow('Pencil first',w.pencil_first)
     w.pencil_first.currentIndexChanged.connect(lambda *_: w.refresh())
     # exp.72 (the user: "finish the colouring with the zigzag"): a finishing sweep
@@ -3819,6 +3819,24 @@ def build_workspace(w, Canvas, BRAND_ICON):
                               'this way and brings it to full colour. It takes the last third of the paint time.')
     a2.addRow('Finish with',w.paint_finish)
     w.paint_finish.currentIndexChanged.connect(lambda *_: w.refresh())
+    # exp.72 (the user: "the two of them can be added in just one interface"): both are layers in
+    # the Paint mode window now; the panel says which ones are used.
+    a2.setRowVisible(w.pencil_first,False); a2.setRowVisible(w.paint_finish,False)
+    w.paint_layers_note=caption('')
+    a2.addRow(w.paint_layers_note)          # across the row: beside a label a caption gets no width here
+    def show_paint_layers(*_):
+        from paint_mode_dialog import BRUSH,short
+        base=w.reveal_mode.currentText(); layers=[f'Base layer ({short(base)})']
+        if base!=BRUSH:
+            if w.pencil_first.currentText()!='Off':
+                layers.insert(0,f'Pencil sketch ({short(w.pencil_first.currentText())})')
+            if w.paint_finish.currentText()!='Off':
+                layers.append(f'Finishing layer ({short(w.paint_finish.currentText())})')
+        w.paint_layers_note.setText(' → '.join(layers) if len(layers)>1 else
+                                    'Base layer only. Click Paint mode to add a pencil sketch or a finishing layer.')
+    w.show_paint_layers=show_paint_layers
+    for _box in (w.reveal_mode,w.pencil_first,w.paint_finish): _box.currentIndexChanged.connect(show_paint_layers)
+    show_paint_layers()
     a2.setRowVisible(w.paint_look,False)      # exp.181: chosen in the Paint mode picker (with its preview)
     w.paint_look.currentIndexChanged.connect(lambda *_: w.refresh())
     def _show_look(*_):

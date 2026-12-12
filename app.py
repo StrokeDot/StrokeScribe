@@ -7296,6 +7296,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         # exp.184 (the user: preview it first, like the paint modes): Parts are chosen in the
         # Paint mode window, with a preview; the row here only says which ones are used.
         painter=self.reveal_mode.currentText()==self.PAINTER_TEXT
+        if hasattr(self,'show_paint_layers'): self.show_paint_layers()
         self.paint_form.setRowVisible(self.painter_parts_note,False)
         self.paint_form.setRowVisible(self.painter_parts_buttons,False)
         found=getattr(self.drawing,'ai_parts_image',None) if self.drawing is not None else None
@@ -7407,12 +7408,15 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             i=combo.findText(text)
             item=model.item(i) if i>=0 and hasattr(model,'item') else None
             return i>=0 and (item is None or item.isEnabled())
-        dialog=PaintModeDialog(self,combo.currentText(),allowed,self.paint_look.currentText())
+        dialog=PaintModeDialog(self,combo.currentText(),allowed,self.paint_look.currentText(),
+                               sketch=self.pencil_first.currentText(),finish=self.paint_finish.currentText())
         def done(result):
             if result and dialog.chosen and allowed(dialog.chosen):
                 combo.setCurrentIndex(combo.findText(dialog.chosen))
                 self.paint_look.setCurrentText(dialog.look)       # exp.181: chosen in the picker
-                if dialog.chosen in (self.PAINTER_TEXT,self.HAND_DRAWING_TEXT) and dialog.parts_changed():
+                self.pencil_first.setCurrentText(dialog.sketch)   # exp.72: the layers are chosen there too
+                self.paint_finish.setCurrentText(dialog.finish)
+                if dialog.uses_parts() and dialog.parts_changed():
                     self.set_ai_parts(dialog.ai_labels if dialog.parts=='ai' else None)   # exp.184
             self.paint_mode_dialog=None
             dialog.deleteLater()
