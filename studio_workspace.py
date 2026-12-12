@@ -3797,8 +3797,8 @@ def build_workspace(w, Canvas, BRAND_ICON):
     from adaptive_hand import PAINT_LOOKS
     w.paint_look=QComboBox(); w.paint_look.addItems(list(PAINT_LOOKS))
     w.paint_look.setToolTip('Classic: the hand uncovers the drawing itself, with crisp edges. '
-                            'Smooth brush: a wide, soft edge, like an airbrush. '
-                            'Ink appearance: the paint bleeds into the paper with blotchy edges: wet blots first, then the lines come out.')
+                            'Smooth brush: the same painting, with rounded, clean edges. '
+                            'Ink appearance: the edge breaks up into grains, like ink on rough paper.')
     a2.addRow('Paint look',w.paint_look)
     # exp.2 (the user: "pencil first, then colour"): a pencil pass before the colour
     # exp.72 (the user liked a pencil pass drawn another way than the colour, e.g. Hand drawing

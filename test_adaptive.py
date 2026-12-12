@@ -317,13 +317,13 @@ class SoftPaintEdgeTests(unittest.TestCase):
 
     def test_soft_edge_grows_and_finishes(self):
         import numpy as np
-        from adaptive_hand import look_alpha
+        from adaptive_hand import soft_paint_alpha
         drawing, image = fixture()
         plan = plan_for(drawing, image)
-        before = look_alpha(plan, 'adaptive', 'smooth', image, 0.)
-        middle = look_alpha(plan, 'adaptive', 'smooth', image, .5)
-        later = look_alpha(plan, 'adaptive', 'smooth', image, .7)
-        done = look_alpha(plan, 'adaptive', 'smooth', image, .98)
+        before = soft_paint_alpha(plan, image, 0.)
+        middle = soft_paint_alpha(plan, image, .5)
+        later = soft_paint_alpha(plan, image, .7)
+        done = soft_paint_alpha(plan, image, .98)
         self.assertEqual(int(before.max()), 0)
         self.assertTrue((later.astype(int) >= middle.astype(int)).all())     # never un-paints
         painted = np.asarray(plan.mask(.98).resize((done.shape[1], done.shape[0]), Image.Resampling.NEAREST)) > 0

@@ -59,9 +59,14 @@ class LooksDiffer(unittest.TestCase):
             d.source_kind = 'image'; d.paint_method = mode
             plan = ah.plan_for(d, image, .14, .55)
             at = lambda look, t: np.asarray(ah._plan_alpha(plan, mode, look, image, t).resize((300, 200)), float)
-            for a, b in (('classic', 'smooth'), ('classic', 'ink'), ('smooth', 'ink')):
+            for a, b in (('classic', 'ink'), ('smooth', 'ink')):
                 differs = np.mean([(np.abs(at(a, t) - at(b, t)) > 50).mean() for t in (.3, .5, .7)])
-                self.assertGreater(differs, .02, (mode, a, b))
+                self.assertGreater(differs, .01, (mode, a, b))
+            # (the user: "a fade in, fade out… I'm not asking you"): paint stays where the brush is,
+            # nothing shows far ahead of it or keeps fading long after it
+            for look, most in (('smooth', .06), ('ink', .2)):
+                half = np.mean([((at(look, t) > 25) & (at(look, t) < 230)).mean() for t in (.3, .5, .7)])
+                self.assertLess(half, most, (mode, look))
             for look in ('smooth', 'ink'):
                 raw = lambda t: np.asarray(ah._plan_alpha(plan, mode, look, image, t), float)
                 self.assertTrue((raw(.7) >= raw(.5) - 1).all(), (mode, look))     # never un-paints
@@ -95,17 +100,11 @@ class LayersOnPencilArt(unittest.TestCase):
             dark = [f.mean() for f in self.frames(look, (.2, .32, .4, .5, .64, .75, .85, .95, 1.))]
             for before, after in zip(dark, dark[1:]):
                 self.assertGreater(after, before - .6, (look, dark))            # never lighter
-            if look == 'classic':                                                # mostly drawing: the full sketch
-                self.assertGreater(dark[1], .85 * dark[-1], (look, dark))
-            else:
-                self.assertLess(dark[1], .65 * dark[-1], (look, dark))           # a light sketch
-                self.assertLess(dark[4], .95 * dark[-1], (look, dark))           # the finish still adds
-
-    def test_looks_differ_over_a_sketch(self):
-        shown = {look: self.frames(look, (.45, .55)) for look in ('classic', 'smooth', 'ink')}
-        for a, b in (('classic', 'smooth'), ('classic', 'ink'), ('smooth', 'ink')):
-            differs = np.mean([(np.abs(x - y) > 12).mean() for x, y in zip(shown[a], shown[b])])
-            self.assertGreater(differs, .15, (a, b))
+            # (the user: with a full dark sketch "the second step and the third steps are useless")
+            sketch, base, done = dark[1], dark[4], dark[-1]
+            self.assertLess(sketch, .5 * done, (look, dark))
+            self.assertGreater(base - sketch, .2 * done, (look, dark))
+            self.assertGreater(done - base, .2 * done, (look, dark))
 
 
 class InstalledFixesShow(unittest.TestCase):

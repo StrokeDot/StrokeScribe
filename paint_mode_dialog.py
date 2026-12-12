@@ -77,8 +77,8 @@ LAYERS = (
                                   'picture once more and brings it to full colour.'),
 )
 LOOK_ABOUT = {'Classic': 'Classic: the hand uncovers the drawing itself, with crisp edges.',
-              'Smooth brush': 'Smooth brush: the picture fades in softly, like an airbrush.',
-              'Ink appearance': 'Ink appearance: wet ink blots spread first; the lines come out as they dry.'}
+              'Smooth brush': 'Smooth brush: the same painting, with rounded, clean edges.',
+              'Ink appearance': 'Ink appearance: the edge breaks up into grains, like ink on rough paper.'}
 OFF, SAME = 'Off', 'Same as Paint mode'          # as the settings are saved in projects
 SWEEPS = ('Zigzag sweep', 'Top to bottom (rows)', 'Left to right (columns)')
 BRUSH = 'Brush painting'
