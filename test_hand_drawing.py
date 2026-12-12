@@ -229,7 +229,7 @@ class Exp2Tests(unittest.TestCase):
         from adaptive_hand import pil_image
         mid = pil_image(paint_frame(d, image, 200, 140, .3, 1, .1, .5, None, .2, (.1, .1), False))
         px = np.asarray(mid.convert('RGBA')).reshape(-1, 4)
-        drawn = px[px[:, 3] > 200]
+        drawn = px[px[:, 3] > 100]                                     # (exp.72: a light sketch)
         self.assertGreater(len(drawn), 50)
         self.assertLess(float(np.abs(drawn[:, 0].astype(int) - drawn[:, 2].astype(int)).mean()), 6)   # gray
         apply_pencil(d, '')

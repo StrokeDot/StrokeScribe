@@ -122,7 +122,7 @@ def render_transition(drawing, image, width, height, progress, thickness,
     if reveal_mode == 'adaptive' and paint_progress < 1:     # exp.2: pencil first, then colour
         from adaptive_hand import under_pencil
         painted = under_pencil(painted,drawing,image,width,height,rect,paint_progress,
-                               brush_width,stroke_spacing,mask)
+                               brush_width,stroke_spacing,mask,display_image)
     contours = remaining_contours(drawing,progress,
                                   getattr(drawing,'retirement_direction','forward'))
     outline = render(contours,1,width,height,thickness)

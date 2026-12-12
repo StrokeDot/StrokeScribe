@@ -128,6 +128,21 @@ except Exception:                      # pragma: no cover
     _VERSION = ''
 
 
+def _code_stamp():
+    """exp.72 (the user: a fix was installed and nothing changed): a local update keeps the version
+    number, so frames drawn by the code before it were shown again. Names the code itself: the
+    size and time of every program file."""
+    try:
+        files = sorted((p.name, p.stat().st_size, p.stat().st_mtime_ns)
+                       for p in Path(__file__).resolve().parent.glob('*.py') if not p.name.startswith('test_'))
+        return '+' + hashlib.sha1(repr(files).encode()).hexdigest()[:8] if files else ''
+    except OSError:
+        return ''
+
+
+_VERSION += _code_stamp()
+
+
 def digest(value):
     """A short, stable name for a fingerprint (any repr-able value)."""
     return hashlib.sha1(repr(value).encode('utf-8', 'replace')).hexdigest()[:24]

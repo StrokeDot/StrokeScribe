@@ -581,6 +581,8 @@ def plan_for(drawing,image,brush_width=.14,stroke_spacing=.55):
 # by its paint mode over the pencil. Both passes are one plan, so the hand, the sound and the
 # camera simply follow it; the colour covers the pencil exactly where it is painted.
 PENCIL_SHARE=1/3        # exp.72 (the user: "so slow… like a double"): a third of the paint time
+SKETCH_STRENGTH=.5      # exp.72 (the user: no difference while painting): a light sketch, so the
+                        # paint deepens it (a black and white picture's sketch was the picture itself)
 FINISH_SHARE=1/3        # exp.72: the finishing sweep: the last third of the paint time
 FINISH_STRENGTH=.6      # exp.72: with a finishing sweep the colour pass lays the colour in at 60%
 
@@ -753,12 +755,14 @@ PAINT_LOOKS = {'Classic': 'classic', 'Smooth brush': 'smooth', 'Ink appearance':
 # exp.72 (the user: "they're all the same"): the looks shape the whole edge of the paint, in
 # every paint mode (Hand drawing too), by a share of the picture's size, so they show in a small
 # preview as in the video. Classic: the brush's hard edge. Smooth brush: a wide soft edge, like
-# an airbrush. Ink: blotchy bleeding edges, and fresh ink is pale and deepens as it soaks in.
-SMOOTH_WIDTH = .022      # softness of the Smooth brush edge (share of the picture's longer side)
+# an airbrush. Ink: blotchy bleeding edges; fresh ink is a pale, blurred wash
+# (wash_picture) that soaks in and turns into the picture's own sharp lines.
+SMOOTH_WIDTH = .05       # softness of the Smooth brush edge (share of the picture's longer side)
 INK_WIDTH = .022         # how far ink bleeds at the edge
 INK_BLOTCH = .42         # how unevenly it bleeds (below .5: fully painted places stay full)
-INK_FRESH = .45          # how strong fresh ink is
-INK_SOAK = .12           # it reaches full strength over this share of the painting
+INK_FRESH = .8           # how strong the fresh wash is
+INK_SOAK = .22           # it soaks in over this share of the painting
+INK_BLUR = .012          # how blurred the fresh wash is (share of the picture's longer side)
 SOFT_PAINT = True        # tests: False forces the classic squares
 SOFT_LIMIT = 1280        # the edge is worked out at most this many pixels across
 SOFT_ROUND = .8          # cells: how much the brush's grid of moments is rounded
@@ -818,9 +822,10 @@ def _soft_blur(values, sigma):
     return small if step == 1 else cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
 
 
-def look_alpha(plan, method, look, image, progress):
+def look_alpha(plan, method, look, image, progress, wash=False):
     """0..255 at the working size: the paint at progress with a Paint look (smooth / ink). Built
-    from the moment the brush reaches every point, so it works for every paint mode."""
+    from the moment the brush reaches every point, so it works for every paint mode.
+    wash: how much of the fresh ink is still a wash there (0 for the other looks)."""
     if method == 'strokes':
         from stroke_paint import field_for
         moments = field_for(plan, image)[0]
@@ -830,23 +835,28 @@ def look_alpha(plan, method, look, image, progress):
         known = moments < float(plan.total) * 1.04          # (later: places the brush never paints)
     total = max(1e-9, float(plan.total))
     clock = max(0., min(1., float(progress))) / .98 * total
-    if progress <= 0: return np.zeros(moments.shape, np.uint8)
+    if progress <= 0 or (wash and (look != 'ink' or clock >= total)): return np.zeros(moments.shape, np.uint8)
     if clock >= total: return np.full(moments.shape, 255, np.uint8)
     size = max(moments.shape)
     sigma = max(.6, size * (INK_WIDTH if look == 'ink' else SMOOTH_WIDTH))
     kept = plan.__dict__.setdefault('_look_fields', {})
     if look not in kept:
         # only places the brush paints count, so the picture's own outline does not turn pale
-        kept[look] = (_soft_blur(known.astype(np.float32), sigma),
-                      _blotches(*moments.shape) if look == 'ink' else None)
-    weight, paper = kept[look]
+        weight = np.maximum(_soft_blur(known.astype(np.float32), sigma), 1e-4)
+        paper = last = None
+        if look == 'ink':
+            paper = _blotches(*moments.shape)
+            # blank places beside the paint dry together with it (the wash bleeds into them)
+            near = _soft_blur(np.where(known, moments, 0.).astype(np.float32), sigma) / weight
+            last = np.where(known, moments, np.where(weight > 1e-3, near, 0.)).astype(np.float32)
+        kept[look] = (weight, paper, last)
+    weight, paper, last = kept[look]
     painted = (known & (moments <= clock)).astype(np.float32)
-    amount = _soft_blur(painted, sigma) / np.maximum(weight, 1e-4)
+    amount = _soft_blur(painted, sigma) / weight
     if look == 'ink':
         amount = (amount - .5 + INK_BLOTCH * paper) * (.5 / (.5 - INK_BLOTCH)) + .5
-        last = np.where(known, moments, total)
         soak = np.clip((clock - last) / np.maximum(np.minimum(INK_SOAK * total, total - last), 1e-6), 0., 1.)
-        amount = np.clip(amount, 0., 1.) * (INK_FRESH + (1. - INK_FRESH) * soak)
+        amount = np.clip(amount, 0., 1.) * ((1. - soak) * INK_FRESH if wash else soak)
     return np.rint(np.clip(amount, 0., 1.) * 255).astype(np.uint8)
 
 
@@ -901,10 +911,10 @@ def _onto_last(plan,progress,tip,seconds):
     return (tip[0]+(last.b[0]-tip[0])*e,tip[1]+(last.b[1]-tip[1])*e)
 
 
-def _plan_alpha(plan,method,look,image,progress):
+def _plan_alpha(plan,method,look,image,progress,wash=False):
     """Where a plan has painted at progress (PIL 'L', the picture's size)."""
     if SOFT_PAINT and look in ('smooth','ink'):
-        return Image.fromarray(look_alpha(plan,method,look,image,progress),'L')
+        return Image.fromarray(look_alpha(plan,method,look,image,progress,wash),'L')
     if method=='strokes':
         # 1.0.1: the paint appears where the round brush strokes pass, at full size
         from stroke_paint import stroke_alpha
@@ -913,21 +923,21 @@ def _plan_alpha(plan,method,look,image,progress):
     return alpha.resize((image.width(),image.height()),Image.Resampling.NEAREST)
 
 
-def adaptive_paint_mask(drawing,image,width,height,rect,progress,brush_width,stroke_spacing=.55):
-    plan=plan_for(drawing,image,brush_width,stroke_spacing)
+def _colour_mask(plan,drawing,image,width,height,rect,progress,wash=False):
+    """Where the colour is painted at progress, on the canvas (wash: where it is still fresh ink)."""
     look=getattr(drawing,'paint_look','classic') or 'classic'
     if getattr(plan,'colour',None) is not None:          # exp.2: the colour pass of pencil-first
         _,second,third=plan_passes(plan,progress)
-        alpha=_plan_alpha(plan.colour,plan.colour_method,look,image,second)
+        alpha=_plan_alpha(plan.colour,plan.colour_method,look,image,second,wash)
         if getattr(plan,'finish',None) is not None:
             # exp.72 (the user): the colour pass lays the colour in lighter; the finishing sweep
             # passes over the whole picture and brings it to full colour
-            sweep=_plan_alpha(plan.finish,plan.finish_method,look,image,third)
+            sweep=_plan_alpha(plan.finish,plan.finish_method,look,image,third,wash)
             if sweep.size!=alpha.size: sweep=sweep.resize(alpha.size,Image.Resampling.BILINEAR)
             a=np.asarray(alpha,np.float32)*FINISH_STRENGTH+np.asarray(sweep,np.float32)*(1.-FINISH_STRENGTH)
             alpha=Image.fromarray(a.clip(0,255).astype(np.uint8),'L')
     else:
-        alpha=_plan_alpha(plan,getattr(drawing,'paint_method','adaptive'),look,image,progress)
+        alpha=_plan_alpha(plan,getattr(drawing,'paint_method','adaptive'),look,image,progress,wash)
     small=Image.new('RGBA',alpha.size,(255,255,255,0)); small.putalpha(alpha)
     mask=QImage(width,height,QImage.Format.Format_ARGB32_Premultiplied)
     mask.fill(Qt.GlobalColor.transparent)
@@ -935,6 +945,12 @@ def adaptive_paint_mask(drawing,image,width,height,rect,progress,brush_width,str
     # Classic: nearest-neighbour keeps the exact discrete footprint (as before exp.177).
     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
     painter.drawImage(rect,qimage(small)); painter.end()
+    return mask
+
+
+def adaptive_paint_mask(drawing,image,width,height,rect,progress,brush_width,stroke_spacing=.55):
+    plan=plan_for(drawing,image,brush_width,stroke_spacing)
+    mask=_colour_mask(plan,drawing,image,width,height,rect,progress)
     segment,tip=plan.state(progress)     # exp.228: the brush's own point (227's averaging flattened the strokes)
     tip=_onto_last(plan,progress,tip,getattr(drawing,'paint_seconds',None))
     if tip is not None:
@@ -961,44 +977,77 @@ def pencil_picture(image):
 _PENCIL_PICTURES=OrderedDict()
 
 
-def under_pencil(frame,drawing,image,width,height,rect,progress,brush_width,stroke_spacing=.55,painted=None):
-    """exp.2: puts the pencil pass under a frame of painted colour (frame: the colour already
-    masked by where it is painted): pencil x where it is drawn, under what is not yet coloured.
+_WASH_PICTURES=OrderedDict()
 
-    painted (exp.72, the user: the picture was darker while painting, then turned lighter at the
-    end): the paint mask. Where the colour is painted the pencil is gone, so a see-through part
-    of the picture (light paper) does not show the pencil through it."""
-    if pencil_key(drawing) is None: return frame
+
+def wash_picture(image):
+    """Fresh ink: the picture's colours run into each other, before the lines come out (QImage)."""
+    import cv2
+    key=image.cacheKey()
+    kept=_WASH_PICTURES.get(key)
+    if kept is not None: return kept
+    source=pil_image(image).convert('RGBA')
+    scale=min(1.,SOFT_LIMIT/2/max(source.size))             # it is blurred: a small copy is enough
+    rgba=np.asarray(source.resize((max(2,round(source.width*scale)),max(2,round(source.height*scale))),
+                                  Image.Resampling.BOX),np.float32)/255.
+    rgba=np.dstack([rgba[...,:3]*rgba[...,3:],rgba[...,3]])
+    rgba=cv2.GaussianBlur(rgba,(0,0),max(.6,INK_BLUR*max(rgba.shape[:2])))
+    rgba[...,:3]/=np.maximum(rgba[...,3:],1e-4)
+    picture=qimage(Image.fromarray((rgba*255).clip(0,255).astype(np.uint8),'RGBA'))
+    _WASH_PICTURES[key]=picture
+    while len(_WASH_PICTURES)>4: _WASH_PICTURES.popitem(last=False)
+    return picture
+
+
+def under_pencil(frame,drawing,image,width,height,rect,progress,brush_width,stroke_spacing=.55,painted=None,
+                 shown=None):
+    """exp.2: adds the other layers to a frame of painted colour (frame: the colour already masked
+    by painted, where it is painted): the pencil sketch where the colour is not yet, and, with
+    the Ink look, the fresh wash. shown: the picture as it is shown (its look), when it differs.
+
+    exp.72 (the user: darker while painting; then lighter from the sketch to the base layer): every
+    point is shared out between the layers and they are added, so what the paint does not cover
+    yet stays sketched, and nothing shows through twice or lets the paper through."""
+    ink=(getattr(drawing,'paint_look','classic') or 'classic')=='ink' and SOFT_PAINT
+    if pencil_key(drawing) is None and not ink: return frame
     try:
         plan=plan_for(drawing,image,brush_width,stroke_spacing)
-        if getattr(plan,'pencil',None) is None: return frame
-        first,_=pencil_passes(plan,progress)
-        if first<=0: return frame
-        # the Paint look is for the paint: a pencil line stays a crisp pencil line
-        alpha=_plan_alpha(plan.pencil,plan.pencil_method,'classic',image,first)
-        picture=pil_image(pencil_picture(image)).convert('RGBA')
-        a=np.minimum(np.asarray(picture.getchannel('A'),np.uint16),
-                     np.asarray(alpha.resize(picture.size),np.uint16))
-        picture.putalpha(Image.fromarray(a.astype(np.uint8),'L'))
-        layer=QImage(frame.size(),QImage.Format.Format_ARGB32_Premultiplied)
-        layer.fill(Qt.GlobalColor.transparent)
-        p=QPainter(layer)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.drawImage(rect,qimage(picture))
-        if painted is not None:
-            p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut)
-            p.drawImage(0,0,painted)
-        p.end()
+        shown=shown if shown is not None else image
+
+        def layer_of(picture,*cuts):
+            layer=QImage(frame.size(),QImage.Format.Format_ARGB32_Premultiplied)
+            layer.fill(Qt.GlobalColor.transparent)
+            p=QPainter(layer)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.drawImage(rect,picture)
+            for how,mask in cuts:
+                p.setCompositionMode(how); p.drawImage(0,0,mask)
+            p.end()
+            return layer
+        Mode=QPainter.CompositionMode
+        layers=[]; covered=[painted] if painted is not None else []
+        if ink:
+            wash=_colour_mask(plan,drawing,image,width,height,rect,progress,wash=True)
+            layers.append(layer_of(wash_picture(shown),(Mode.CompositionMode_DestinationIn,wash)))
+            if covered:
+                both=painted.copy(); p=QPainter(both)
+                p.setCompositionMode(Mode.CompositionMode_Plus); p.drawImage(0,0,wash); p.end()
+                covered=[both]
+        first=pencil_passes(plan,progress)[0] if getattr(plan,'pencil',None) is not None else 0.
+        if first>0:
+            # the Paint look is for the paint: a pencil line stays a crisp pencil line
+            alpha=_plan_alpha(plan.pencil,plan.pencil_method,'classic',image,first)
+            picture=pil_image(pencil_picture(shown)).convert('RGBA')
+            a=np.minimum(np.asarray(picture.getchannel('A'),np.float32),
+                         np.asarray(alpha.resize(picture.size),np.float32))*SKETCH_STRENGTH
+            picture.putalpha(Image.fromarray(a.astype(np.uint8),'L'))
+            layers.append(layer_of(qimage(picture),*[(Mode.CompositionMode_DestinationOut,m) for m in covered]))
         p=QPainter(frame)
-        # exp.72 (the user: the picture turned lighter from the sketch to the base layer): paint
-        # laid in at 60% covers 60% of the pencil and the other 40% stays, so both together are as
-        # solid as before (drawn under it, the paper showed through).
-        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus if painted is not None
-                             else QPainter.CompositionMode.CompositionMode_DestinationOver)
-        p.drawImage(0,0,layer)
+        p.setCompositionMode(Mode.CompositionMode_Plus if painted is not None else Mode.CompositionMode_DestinationOver)
+        for layer in layers: p.drawImage(0,0,layer)
         p.end()
-    except Exception:
-        pass
+    except Exception as exc:
+        import applog; applog.error('Painting layers',exc)      # (was silent: a missing layer went unseen)
     return frame
 
 
@@ -1035,7 +1084,8 @@ def render_adaptive(drawing,image,width,height,progress,thickness,brush_width,
     p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
     p.drawImage(0,0,mask)
     p.end()
-    painted=under_pencil(painted,drawing,image,width,height,rect,progress,brush_width,stroke_spacing,mask)
+    painted=under_pencil(painted,drawing,image,width,height,rect,progress,brush_width,stroke_spacing,mask,
+                         display_image)
     from svg_guide_cleanup import remove_svg_guides
     outline=remove_svg_guides(render(drawing,1,width,height,thickness),
                               mask,image,rect,progress/.98)
