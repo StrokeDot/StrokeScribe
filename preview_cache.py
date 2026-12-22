@@ -202,6 +202,10 @@ class SegmentCache:
             self.folder = base / keep
         self._memory = OrderedDict()          # exp.42: key -> packed frame (see pack)
         self._hot = OrderedDict()             # exp.42: key -> the last frames used, as pixels
+        self._prepacked = {}                  # HENRY II: hot frames already packed for the disk
+        self._pending = OrderedDict()         # HENRY II: key -> frame being written to disk (Future)
+        self._writer = None                   # HENRY II: the one thread that packs and writes them
+        self._collecting = False
         self._memory_bytes = 0                # both together
         self._packed_bytes = 0                # exp.42: the packed ones alone
         self._disk = None                     # name -> bytes, read lazily
@@ -233,13 +237,15 @@ class SegmentCache:
 
     def has(self, segment, index, width):
         key = self.name(segment, index, width)
-        return key in self._hot or key in self._memory or key in self._disk_index()
+        return key in self._hot or key in self._memory or key in self._pending or key in self._disk_index()
 
-    def put(self, segment, index, width, frame, disk=False):
+    def put(self, segment, index, width, frame, disk=False, later=False):
+        """later (HENRY II, Pre-render): the disk copy is written by a thread of its own; call
+        flush() to wait for it."""
         key = self.name(segment, index, width)
         self.put_memory_only(key, frame)
         if disk:
-            self._to_disk(key, frame)
+            self._to_disk(key, frame, later)
 
     def _warm(self, key, frame):
         """exp.42: a frame used now, kept as pixels for a while (packed when it gets old)."""
@@ -252,11 +258,18 @@ class SegmentCache:
                                               and self._memory_bytes - self._packed_bytes > self.memory_budget / 4):
             old_key, old = self._hot.popitem(last=False)
             self._memory_bytes -= old.sizeInBytes()
+            # HENRY II (pre-render speed): a frame written to disk was packed then; the same
+            # bytes are kept (it used to be compressed a second time here)
+            if old_key in self._pending:
+                self._collect(until=old_key)
+            prepacked = self._prepacked.pop(old_key, None)
             if old_key not in self._memory:
-                try:
-                    packed = pack(old)
-                except Exception:
-                    packed = None
+                packed = prepacked
+                if packed is None:
+                    try:
+                        packed = pack(old)
+                    except Exception:
+                        packed = None
                 if packed is not None:
                     self._memory[old_key] = packed
                     self._memory_bytes += _packed_size(packed); self._packed_bytes += _packed_size(packed)
@@ -267,10 +280,12 @@ class SegmentCache:
             old_key, packed = self._memory.popitem(last=False)
             self._memory_bytes -= _packed_size(packed); self._packed_bytes -= _packed_size(packed)
             frame = self._hot.pop(old_key, None)
+            self._prepacked.pop(old_key, None)
             if frame is not None:
                 self._memory_bytes -= frame.sizeInBytes()
         while self._hot and self._memory_bytes > self.memory_budget:   # a tiny budget
-            _, frame = self._hot.popitem(last=False)
+            old_key, frame = self._hot.popitem(last=False)
+            self._prepacked.pop(old_key, None)
             self._memory_bytes -= frame.sizeInBytes()
 
     def _forget(self, key):
@@ -278,6 +293,7 @@ class SegmentCache:
         if packed is not None:
             self._memory_bytes -= _packed_size(packed); self._packed_bytes -= _packed_size(packed)
         frame = self._hot.pop(key, None)
+        self._prepacked.pop(key, None)
         if frame is not None:
             self._memory_bytes -= frame.sizeInBytes()
 
@@ -293,6 +309,7 @@ class SegmentCache:
     def forget_memory(self):
         self._memory.clear()
         self._hot.clear()
+        self._prepacked.clear()
         self._memory_bytes = 0
         self._packed_bytes = 0
 
@@ -311,9 +328,48 @@ class SegmentCache:
                     self._disk_bytes += size
             except OSError:
                 pass
+        if self._pending and not self._collecting:
+            self._collect()
         return self._disk
 
+    def _collect(self, until=None, wait=False):
+        """HENRY II: takes in the frames the disk thread has written (in the order they were
+        given): all that are done, or waiting for them up to `until` (a key), or all (wait)."""
+        if self._collecting:
+            return
+        self._collecting = True
+        try:
+            index = self._disk_index()
+            while self._pending:
+                key, job = next(iter(self._pending.items()))
+                if not (wait or until is not None) and not job.done():
+                    break
+                del self._pending[key]
+                try:
+                    done = job.result()
+                except Exception:
+                    done = None
+                if done is not None and key not in index:
+                    path, size, packed = done
+                    index[key] = (path, size)
+                    self._disk_bytes += size
+                    if packed is not None and key in self._hot and key not in self._memory:
+                        self._prepacked[key] = packed
+                if key == until:
+                    break
+        finally:
+            self._collecting = False
+        while self._disk and self._disk_bytes > self.disk_budget:
+            self._drop(next(iter(self._disk)))
+
+    def flush(self):
+        """HENRY II: waits until every frame given to the disk is written."""
+        if self._pending:
+            self._collect(wait=True)
+
     def _from_disk(self, key):
+        if key in self._pending:
+            self._collect(until=key)
         entry = self._disk_index().get(key)
         if entry is None:
             return None
@@ -354,23 +410,33 @@ class SegmentCache:
             return
         self._warm(key, frame)
 
-    def _to_disk(self, key, frame):
+    def _to_disk(self, key, frame, later=False):
+        """HENRY II (pre-render speed): packed once (the same bytes are kept for memory). With
+        `later` the frame is packed and written by one thread of its own (the packing took a
+        fifth of the pre-render time on the window's thread); it counts as ready at once (it is
+        in memory), and is in the disk index once written."""
         index = self._disk_index()
-        if key in index:
+        if key in index or key in self._pending:
             return
-        try:
-            self.folder.mkdir(parents=True, exist_ok=True)
-            path = _write_frame(self.folder, key, frame)
-            if path is None:
+        if not later:
+            done = _pack_and_write(self.folder, key, frame)
+            if done is None:
                 return
-            size = path.stat().st_size
-        except OSError:
+            path, size, packed = done
+            index[key] = (path, size)
+            self._disk_bytes += size
+            if packed is not None and key in self._hot and key not in self._memory:
+                self._prepacked[key] = packed
+            while index and self._disk_bytes > self.disk_budget:
+                self._drop(next(iter(index)))
             return
-        index[key] = (path, size)
-        self._disk_bytes += size
-        while index and self._disk_bytes > self.disk_budget:
-            old = next(iter(index))
-            self._drop(old)
+        if self._writer is None:
+            from concurrent.futures import ThreadPoolExecutor
+            self._writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix='preview-disk')
+        from PySide6.QtGui import QImage
+        # its own (shared) copy: should the window ever paint on the frame, Qt copies the
+        # pixels first, so the thread never reads pixels being changed
+        self._pending[key] = self._writer.submit(_pack_and_write, self.folder, key, QImage(frame))
 
     def _drop(self, key):
         index = self._disk_index()
@@ -384,10 +450,12 @@ class SegmentCache:
             pass
 
     def disk_bytes(self):
+        self.flush()
         self._disk_index()
         return self._disk_bytes
 
     def clear_disk(self):
+        self.flush()                          # nothing is written after it is cleared
         for key in list(self._disk_index()):
             self._drop(key)
 
@@ -411,6 +479,51 @@ def _write_frame(folder, key, frame):
             pass
     path = Path(folder) / (key + '.zraw')
     return path if _write_raw(path, frame, packed=True) else None
+
+
+def _pack_and_write(folder, key, frame):
+    """HENRY II: (path, size, packed or None) of a frame written to disk, or None (on the
+    disk thread: only this frame and this file are touched). The same file as before."""
+    try:
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        try:
+            packed = pack(frame)
+        except Exception:
+            packed = None
+        path = _write_packed(folder, key, packed) if packed is not None else None
+        if path is None:
+            packed = None
+            path = _write_frame(folder, key, frame)
+        if path is None:
+            return None
+        return path, path.stat().st_size, packed
+    except Exception:
+        return None
+
+
+def _write_packed(folder, key, packed):
+    """HENRY II: a frame packed by pack() written the way _write_frame writes it (the same
+    bytes: JPEG 92 for an opaque frame, else the zlib-packed premultiplied pixels); the path
+    written, or None."""
+    temp = None
+    try:
+        import struct
+        kind, data, w, h, line, _ = packed
+        if kind == 'jpg':
+            path = Path(folder) / (key + '.jpg'); head = b''
+        else:
+            path = Path(folder) / (key + '.zraw'); head = ZIP_MAGIC + struct.pack('<III', w, h, line)
+        temp = path.with_name(path.name + '.part')
+        with open(temp, 'wb') as f:
+            f.write(head + data)
+        os.replace(temp, path)
+        return path
+    except Exception:
+        try:
+            if temp is not None: temp.unlink()
+        except OSError:
+            pass
+        return None
 
 
 def _write_raw(path, frame, packed=False):

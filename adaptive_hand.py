@@ -27,7 +27,8 @@ def pil_image(image):
                            'raw', 'RGBA', q.bytesPerLine())
 
 def qimage(image):
-    rgba = image.convert('RGBA')
+    # HENRY II (pre-render speed): an RGBA picture is read as it is (convert made a full copy)
+    rgba = image if image.mode == 'RGBA' else image.convert('RGBA')
     data = rgba.tobytes()
     return QImage(data, rgba.width, rgba.height, rgba.width*4,
                   QImage.Format.Format_RGBA8888).copy()
@@ -462,17 +463,28 @@ def _alpha_digest(image):
         _ALPHA_DIGESTS.move_to_end(key)
     return digest
 
+class _PlanKey(tuple):
+    """HENRY II (pre-render speed): the plan key holds every stroke point, and Python hashes a
+    tuple again every time; walking _CACHE (an OrderedDict looks each key up again) hashed every
+    key on each frame, 2-4 ms a look. The same tuple, its hash worked out once."""
+    def __hash__(self):
+        h=self.__dict__.get('_h')
+        if h is None:
+            h=self.__dict__['_h']=tuple.__hash__(self)
+        return h
+
+
 def _plan_key(drawing,image,brush_width,stroke_spacing):
     # Content-based keys survive deepcopy/export and include the full stroke order.
     geometry=tuple((s.name,tuple(s.points)) for s in drawing.strokes)
     region_map=getattr(drawing,'image_regions',None)
-    return (geometry,region_map,getattr(drawing,'image_region_priority',False),
+    return _PlanKey((geometry,region_map,getattr(drawing,'image_region_priority',False),
             getattr(drawing,'image_semantic_order',()),tuple(drawing.bounds),
             (image.width(),image.height()),_alpha_digest(image),
             float(brush_width),float(stroke_spacing),getattr(drawing,'paint_method','adaptive'),
             COLOUR_SPLIT,getattr(drawing,'ai_parts_digest',None),
             tuple(getattr(drawing,'paint_part_order',None) or ()),
-            repr(getattr(drawing,'paint_circles',None) or ()),pencil_key(drawing))
+            repr(getattr(drawing,'paint_circles',None) or ()),pencil_key(drawing)))
 
 _FAST=OrderedDict()      # exp.233 (audit C2): quick identity of a plan's inputs -> its full key
 
@@ -523,7 +535,7 @@ def _plan_file(key):
         from version import APP_VERSION
     except Exception:
         APP_VERSION=''
-    name=hashlib.sha1(pickle.dumps((APP_VERSION,key),protocol=4)).hexdigest()[:24]
+    name=hashlib.sha1(pickle.dumps((APP_VERSION,tuple(key)),protocol=4)).hexdigest()[:24]
     return default_folder().parent/'plan-cache'/f'{name}.npz'       # exp.233: no pickle (audit S1)
 
 PLAN_FILES=40
@@ -836,6 +848,27 @@ def soft_paint_alpha(plan, image, progress, look=None, method=None):
     return np.asarray(np.rint(amount * 255), np.uint8)
 
 
+def _last_strokes(plan):
+    """HENRY II (pre-render speed): (the last painting segment or None, the latest end of a
+    painting segment or None) of a plan, worked out once per plan instead of on every frame
+    (60,000+ segments). Kept while the plan's segment list is the same list of the same length."""
+    segments=plan.segments
+    mark=(id(segments),len(segments))
+    kept=getattr(plan,'_last_strokes',None)
+    if kept is not None and kept[0]==mark:
+        return kept[1]
+    last=None; latest=None
+    for s in segments:
+        if s.painting:
+            last=s
+            latest=s.end if latest is None else max(latest,s.end)
+    try:
+        plan._last_strokes=(mark,(last,latest))
+    except Exception:
+        pass
+    return last,latest
+
+
 def painting_done(drawing,image,progress,brush_width,stroke_spacing=.55):
     """exp.182 (the user: when the hand reached its corner the last lines vanished): the
     painting is finished at the hand's last brush stroke, not at the end of the paint time.
@@ -845,7 +878,8 @@ def painting_done(drawing,image,progress,brush_width,stroke_spacing=.55):
     if progress>=.98: return True
     try:
         plan=plan_for(drawing,image,brush_width,stroke_spacing)
-        last=max((s.end for s in plan.segments if s.painting),default=plan.total)
+        last=_last_strokes(plan)[1]
+        if last is None: last=plan.total
         return progress>=last/max(1e-9,plan.total)*.98-1e-6
     except Exception:
         return False
@@ -857,8 +891,7 @@ def finished_tip(drawing,image,rect,progress,brush_width,stroke_spacing=.55):
     try:
         plan=plan_for(drawing,image,brush_width,stroke_spacing)
         _,tip=plan.state(progress)
-        painting=[s for s in plan.segments if s.painting]
-        last=painting[-1] if painting else None
+        last=_last_strokes(plan)[0]
     except Exception:
         return None
     if last is not None and progress<=last.end/max(1e-9,plan.total)*.98+1e-3:
@@ -875,9 +908,8 @@ def _onto_last(plan,progress,tip,seconds):
     always; only in the last ENDING seconds the hand eases onto the end of the last stroke, so
     its way back starts where it was seen (the brush's last quick hop made it jump)."""
     if tip is None or not seconds or seconds<=0: return tip
-    painting=[s for s in plan.segments if s.painting]
-    if not painting: return tip
-    last=painting[-1]
+    last=_last_strokes(plan)[0]
+    if last is None: return tip
     clock=max(0.,min(1.,float(progress)))/.98*plan.total
     span=ENDING/float(seconds)/.98*plan.total
     left=last.end-clock
@@ -948,6 +980,23 @@ def pencil_picture(image):
 _PENCIL_PICTURES=OrderedDict()
 
 
+def _pencil_layer(picture):
+    """HENRY II (pre-render speed): the pencil picture as PIL RGBA and its alpha as float32,
+    made once per picture (they were made again on every frame). Callers copy before changing."""
+    key=picture.cacheKey()
+    kept=_PENCIL_LAYERS.get(key)
+    if kept is not None and kept[0] is picture:
+        return kept[1],kept[2]
+    rgba=pil_image(picture).convert('RGBA')
+    alpha=np.asarray(rgba.getchannel('A'),np.float32)
+    alpha.setflags(write=False)
+    _PENCIL_LAYERS[key]=(picture,rgba,alpha)
+    while len(_PENCIL_LAYERS)>4: _PENCIL_LAYERS.popitem(last=False)
+    return rgba,alpha
+
+_PENCIL_LAYERS=OrderedDict()
+
+
 def under_pencil(frame,drawing,image,width,height,rect,progress,brush_width,stroke_spacing=.55,painted=None,
                  shown=None):
     """exp.2: adds the pencil sketch to a frame of painted colour (frame: the colour already masked
@@ -964,9 +1013,9 @@ def under_pencil(frame,drawing,image,width,height,rect,progress,brush_width,stro
         if first<=0: return frame
         look=getattr(drawing,'paint_look','classic') or 'classic'
         alpha=_plan_alpha(plan.pencil,plan.pencil_method,look,image,first)
-        picture=pil_image(pencil_picture(shown if shown is not None else image)).convert('RGBA')
-        a=np.minimum(np.asarray(picture.getchannel('A'),np.float32),
-                     np.asarray(alpha.resize(picture.size),np.float32))*SKETCH_STRENGTH
+        picture,picture_alpha=_pencil_layer(pencil_picture(shown if shown is not None else image))
+        picture=picture.copy()
+        a=np.minimum(picture_alpha,np.asarray(alpha.resize(picture.size),np.float32))*SKETCH_STRENGTH
         picture.putalpha(Image.fromarray(a.astype(np.uint8),'L'))
         layer=QImage(frame.size(),QImage.Format.Format_ARGB32_Premultiplied)
         layer.fill(Qt.GlobalColor.transparent)

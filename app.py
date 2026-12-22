@@ -6015,6 +6015,17 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
     def timeline_layout(self,width=960,height=540):
         """When every element plays in the whole video (timeline_model): its own start and
         track, or right after the element before it (exp.104)."""
+        # HENRY II (pre-render speed): while one pre-render frame is made nothing can change, and
+        # the layout was asked for about 20 times per frame (its key alone took 0.3 ms to build)
+        held=getattr(self,'_layout_frame',None)
+        if held is not None:
+            lay=held.get((width,height))
+            if lay is None:
+                self._layout_frame=None
+                try: lay=self.timeline_layout(width,height)
+                finally: self._layout_frame=held
+                held[(width,height)]=lay
+            return lay
         from timeline_model import layout
         lengths,joins=self.scene_timeline(width,height)
         memo=self.__dict__.setdefault('_memo',{})
@@ -9960,12 +9971,17 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             self._prerender_next+=1
         if target is None:
             if self._prerender_all:
+                self.segment_cache.flush()          # HENRY II: every frame on disk before "finished"
                 self._prerender_all=False
                 self.update_prerender_button(done=True)
             return
         i,segment,local,frames,where,k=target
         try:
-            frame=self.render_segment(where,k,local,frames,self.PREVIEW_WIDTH)
+            self._layout_frame={}           # HENRY II: one timeline layout for the whole frame
+            try:
+                frame=self.render_segment(where,k,local,frames,self.PREVIEW_WIDTH)
+            finally:
+                self._layout_frame=None
         except Exception as exc:
             # exp.101: an error here used to stop pre-render silently ("Rendering frame 1"
             # for ever). Say what happened, skip the frame and go on.
@@ -9989,7 +10005,8 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         from prerender_dialog import keep_render
         # Kept on disk too when the render is to be kept after closing (exp.103), not only
         # with the Pre-render button.
-        self.segment_cache.put(segment,local,self.PREVIEW_WIDTH,frame,disk=self._prerender_all or keep_render())
+        self.segment_cache.put(segment,local,self.PREVIEW_WIDTH,frame,disk=self._prerender_all or keep_render(),
+                               later=self._prerender_all)      # HENRY II: written by a thread of its own
         if self._prerender_all:
             self.update_prerender_button()
         else:
@@ -10504,6 +10521,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             try:
                 from prerender_dialog import keep_render
                 if not keep_render(): self.segment_cache.clear_disk()   # no render left on disk
+                else: self.segment_cache.flush()     # HENRY II: kept frames all written before closing
             except Exception:
                 pass
             if not getattr(self,'_keep_autosave',False):
