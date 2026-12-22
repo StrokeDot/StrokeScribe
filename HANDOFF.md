@@ -9,13 +9,15 @@ One living file. `handoffs/` is the archive (001–025, FEEDBACK files): open on
 - Create Image: "recreate the UI from OpenLab here", "saving the information still that we have here",
   "recreate how fast it was", "let's remove that create sound", and what is downloaded to the shared folder
   "should be here also". Earlier: "StrokeScribe's image generator works badly, its editing logic most of all."
+- Create Image has no hello page and no example ideas ("let's remove it, and just focus in the create"): show where
+  the picture will appear, a nice loading animation there, and say what Remix, Edit and Line art are.
 - Reports: "It's so confusing… I have no idea where we are." Short and plain: what is done, what to try.
 - Faster pre-render and export without losing quality; kept renders must survive closing the app.
 
 ## Current state
-- NOT PUSHED: 4639975, c38c9c6, d18cb83, f625662, ed91746 (exp73), e578576, 35b1b9a, 19a690c + this file
+- NOT PUSHED: 4639975, c38c9c6, d18cb83, f625662, ed91746 (exp73), e578576, 35b1b9a, 19a690c, 7edb72a, 660e7df + this file
   (branch proto/1.0.1-exp74). exp72 (e00b496) is pushed, not merged into the dev branch.
-- Live in this folder. Rollback of Create Image: `git revert 19a690c`; of all exp74: `git switch proto/1.0.1-exp73`.
+- Live in this folder. Rollback: last look `git revert 660e7df`; the whole new window: revert 660e7df, then 19a690c; of all exp74: `git switch proto/1.0.1-exp73`.
 - Uncommitted, not from this session: AGENTS.md, CLAUDE.md (rules sync), "Mario Portrait 3.png" (never commit).
 
 ## Open: the owner tests or decides
@@ -62,6 +64,8 @@ One living file. `handoffs/` is the archive (001–025, FEEDBACK files): open on
   ai_workflows.py (recipes), ai_engine.py (engine).
 
 ## Last sessions
+- 2026-12-22 II, exp74 (3): hello page removed, picture place, modes explained, loading animation. Security: nothing
+  new (look only). No open item closed.
 - 2026-12-22 II, exp74 (2): Create Image rebuilt after OpenLab, sound gone, queue, 2 models. Security: engine still
   only on 127.0.0.1, own process; prompts and messages shown as plain text. No open item closed.
 - 2026-12-22 II, exp74 (025): paste/drop, 3-picture edit, Remix, Keep editing.
