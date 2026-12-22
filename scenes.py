@@ -493,22 +493,16 @@ def _resting_options(lay, elements, seconds, hidden=()):
     return chosen
 
 
-def export_timeline(scenes, folder, settings, hand=None, progress=lambda i, n: None, interrupted=lambda: False,
-                    titles=None, cameras=None, span=None, piece=None, canvas=1., sound=True):
-    """The whole video when elements are on tracks: every frame is one moment of the
-    timeline (timeline_render.compose), at the export size. The sounds of each element
-    start with it; voiceovers too. `span` (start, end) in seconds: only that part of the
-    video (exp.25: Export selected clip / range, like Filmora); it starts at its frame 0.
-    piece, canvas (SPEC-002, separate_export.py): only this part (timeline_render._page), on a
-    picture of the video's size that shows `canvas` times more than the video; sound: with the sounds."""
+def _timeline_frames(scenes, settings, hand=None, titles=None, cameras=None, span=None, piece=None, canvas=1.):
+    """HENRY II (export on several cores): everything export_timeline needs to draw frame n,
+    worked out from the project alone, so a worker process can make the same frames.
+    Returns an object with draw(n) (the picture of frame n of the export) and the numbers."""
     import board
     import timeline_render
     from export_job import encode_outputs, formats_from_settings
     from frame_render import camera_for
     from sound import RATE, soundtrack, write_wav
     from timeline_model import layout, state_at
-    folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=False)
     overrides = {k: settings[k] for k in GLOBAL_SETTINGS if k in settings}
     prepared = plan(scenes, hand, overrides)
     fps = int(prepared[0]['options']['fps'])
@@ -564,16 +558,6 @@ def export_timeline(scenes, folder, settings, hand=None, progress=lambda i, n: N
                         page_at=lambda sec: timeline_render.page_of(lay, sec))
     hidden = {k for k, s in enumerate(scenes) if s.get('hidden')}       # their track is hidden
     from dataclasses import replace
-    from frame_writer import FrameWriter
-    import applog
-    import time as _time
-    began = _time.perf_counter()
-    formats = formats_from_settings(settings)
-    import stream_encode
-    stream = stream_encode.WebmStream.start(folder, fps, width, height, formats['webm_quality']) \
-        if stream_encode.wanted(formats) else None          # exp.26: the WebM made meanwhile
-    pngs = stream is None or formats['keep_png'] or formats['mov'] or formats['mp4']
-    writer = FrameWriter(stream=stream, png=pngs)  # exp.125: PNGs saved on other threads
     def state_of(sec):
         state = state_at(lay, sec)
         if hidden:
@@ -628,28 +612,70 @@ def export_timeline(scenes, folder, settings, hand=None, progress=lambda i, n: N
             seen_at[sec] = found is not None and hand_seen(paint_rest_hand(blank, found[0], sec, found[1]))
         return seen_at[sec]
 
-    still, still_key = None, None
+    still = [None, None]                    # SPEC-002: a finished picture the camera rests on: drawn once
+
+    def draw(n):
+        i = first + n                       # the moment of the video (frames are numbered from 0)
+        state = state_of(i / fps)
+        if piece is None:
+            image = timeline_render.compose(world, lay, state, elements, width, height, titles=titles, seconds=i / fps)
+        else:
+            key = timeline_render.still_key(world, lay, state, elements, piece, titles, i / fps)
+            if key is None or key != still[1]:
+                still[0] = timeline_render.compose_piece(world, lay, state, elements, width, height, canvas, piece,
+                                                         titles=titles, seconds=i / fps)
+            image, still[1] = still[0], key
+        found = resting(i / fps, state, scale=canvas) if piece in (None, 'hand') else None
+        if found is not None:                     # exp.143: the hand waiting in its corner
+            from frame_render import paint_rest_hand
+            rest, place = found
+            move = next((m for m in lay.moves if m.start < i / fps < m.end), None)
+            if move is not None:          # the owner: not seen when a camera move begins: not seen during it
+                rest = dict(rest, _camera_move=(move.start, move.end, seen_when(move.start)))
+            image = paint_rest_hand(image, rest, i / fps, place)
+        return image
+
+    from types import SimpleNamespace
+    return SimpleNamespace(draw=draw, total=total, first=first, fps=fps, width=width, height=height,
+                           prepared=prepared, lay=lay, hidden=hidden)
+
+
+def export_timeline(scenes, folder, settings, hand=None, progress=lambda i, n: None, interrupted=lambda: False,
+                    titles=None, cameras=None, span=None, piece=None, canvas=1., sound=True):
+    """The whole video when elements are on tracks: every frame is one moment of the
+    timeline (timeline_render.compose), at the export size. The sounds of each element
+    start with it; voiceovers too. `span` (start, end) in seconds: only that part of the
+    video (exp.25: Export selected clip / range, like Filmora); it starts at its frame 0.
+    piece, canvas (SPEC-002, separate_export.py): only this part (timeline_render._page), on a
+    picture of the video's size that shows `canvas` times more than the video; sound: with the sounds."""
+    import parallel_export
+    from export_job import encode_outputs, formats_from_settings
+    from sound import RATE, soundtrack, write_wav
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=False)
+    tl = _timeline_frames(scenes, settings, hand, titles, cameras, span, piece, canvas)
+    total, first, fps, width, height = tl.total, tl.first, tl.fps, tl.width, tl.height
+    prepared, lay, hidden = tl.prepared, tl.lay, tl.hidden
+    from frame_writer import FrameWriter
+    import applog
+    import time as _time
+    began = _time.perf_counter()
+    formats = formats_from_settings(settings)
+    import stream_encode
+    stream = stream_encode.WebmStream.start(folder, fps, width, height, formats['webm_quality']) \
+        if stream_encode.wanted(formats) else None          # exp.26: the WebM made meanwhile
+    pngs = stream is None or formats['keep_png'] or formats['mov'] or formats['mp4']
+    writer = FrameWriter(stream=stream, png=pngs)  # exp.125: PNGs saved on other threads
     try:
-        for n in range(total):
-            i = first + n                       # the moment of the video (frames are numbered from 0)
-            state = state_of(i / fps)
-            if piece is None:
-                image = timeline_render.compose(world, lay, state, elements, width, height, titles=titles, seconds=i / fps)
-            else:
-                key = timeline_render.still_key(world, lay, state, elements, piece, titles, i / fps)
-                if key is None or key != still_key:     # a finished picture the camera rests on: drawn once
-                    still = timeline_render.compose_piece(world, lay, state, elements, width, height, canvas, piece,
-                                                          titles=titles, seconds=i / fps)
-                image, still_key = still, key
-            found = resting(i / fps, state, scale=canvas) if piece in (None, 'hand') else None
-            if found is not None:                     # exp.143: the hand waiting in its corner
-                from frame_render import paint_rest_hand
-                rest, place = found
-                move = next((m for m in lay.moves if m.start < i / fps < m.end), None)
-                if move is not None:          # the owner: not seen when a camera move begins: not seen during it
-                    rest = dict(rest, _camera_move=(move.start, move.end, seen_when(move.start)))
-                image = paint_rest_hand(image, rest, i / fps, place)
-            writer.write(image, folder / f'frame_{n:06d}.png')
+        # HENRY II (the owner: faster export, the same video): frames drawn by worker processes
+        # (as many as the free memory allows) and written here in order; one core otherwise.
+        done = parallel_export.timeline_parallel(
+            dict(scenes=scenes, settings=settings, hand=hand, titles=titles, cameras=cameras, span=span,
+                 piece=piece, canvas=canvas), total, width, height,
+            lambda n, data: writer.write_rgba(data, width, height, folder / f'frame_{n:06d}.png'),
+            progress, interrupted)
+        for n in range(done, total):
+            writer.write(tl.draw(n), folder / f'frame_{n:06d}.png')
             progress(n + 1, total)
             if interrupted():
                 raise InterruptedError('Export cancelled; partial frames remain in the export folder.')

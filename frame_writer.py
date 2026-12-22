@@ -28,6 +28,18 @@ def _encode(rgba, width, height, path):
     return path
 
 
+def rgba_bytes(image):
+    """(RGBA pixels without row padding, width, height) of a QImage."""
+    from PySide6.QtGui import QImage
+    rgba = image.convertToFormat(QImage.Format.Format_RGBA8888)
+    width, height = rgba.width(), rgba.height()
+    stride = rgba.bytesPerLine()
+    data = bytes(rgba.constBits())[:stride * height]
+    if stride != width * 4:                  # rows with padding: keep only the pixels
+        data = b''.join(data[y * stride:y * stride + width * 4] for y in range(height))
+    return data, width, height
+
+
 class FrameWriter:
     def __init__(self, threads=None, stream=None, png=True):
         # exp.26: `stream` (stream_encode.WebmStream) gets every frame's pixels for the WebM made
@@ -39,13 +51,11 @@ class FrameWriter:
         self.previous = None                    # (pixels, future of its file)
 
     def write(self, image, path):
-        from PySide6.QtGui import QImage
-        rgba = image.convertToFormat(QImage.Format.Format_RGBA8888)
-        width, height = rgba.width(), rgba.height()
-        stride = rgba.bytesPerLine()
-        data = bytes(rgba.constBits())[:stride * height]
-        if stride != width * 4:                  # rows with padding: keep only the pixels
-            data = b''.join(data[y * stride:y * stride + width * 4] for y in range(height))
+        data, width, height = rgba_bytes(image)
+        self.write_rgba(data, width, height, path)
+
+    def write_rgba(self, data, width, height, path):
+        """HENRY II: a frame given as its RGBA pixels (rgba_bytes), e.g. drawn by a worker process."""
         if self.stream is not None:
             self.stream.feed(data)
         if not self.png:

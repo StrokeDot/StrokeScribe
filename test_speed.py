@@ -121,5 +121,87 @@ class ParallelExportTests(unittest.TestCase):
             self.assertLess(multi, single)
 
 
+@unittest.skipIf(SKIP, 'needs Qt')
+class TimelineWorkerTests(unittest.TestCase):
+    """HENRY II (the owner: faster export, the same video, with a memory cap): the whole video
+    (several elements) drawn by worker processes gives the same frames as one core."""
+
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        os.environ['STROKESCRIBE_PREVIEW_CACHE'] = str(self.dir / 'cache')
+        self.old = os.environ.pop('STROKESCRIBE_EXPORT_WORKERS', None)
+
+    def tearDown(self):
+        os.environ.pop('STROKESCRIBE_EXPORT_WORKERS', None)
+        if self.old is not None:
+            os.environ['STROKESCRIBE_EXPORT_WORKERS'] = self.old
+        os.environ.pop('STROKESCRIBE_PREVIEW_CACHE', None)
+        self.tmp.cleanup()
+
+    def export(self, workers, name, cancel_at=None):
+        from unittest import mock
+        from PySide6.QtWidgets import QFileDialog
+        import app as appmod
+        from engine import import_svg
+        os.environ['STROKESCRIBE_EXPORT_WORKERS'] = str(workers)
+        out = self.dir / name
+        out.mkdir()
+        w = appmod.Window(); w.show()
+        try:
+            here = Path(__file__).parent / 'samples'
+            w.duration.setValue(1.); w.set_drawing(import_svg(here / 'drawing.svg')); w.duration.setValue(1.)
+            w.add_scene(); w.set_drawing(import_svg(here / 'arthur-headset-traced.svg')); w.duration.setValue(1.)
+            w.scenes[1]['track'] = 1        # on tracks: the whole-video export (scenes.export_timeline)
+            for box in ('webm', 'mov', 'mp4'):
+                if hasattr(w, box): getattr(w, box).setChecked(False)
+            w.keep_png.setChecked(True)
+            w.export_all_scenes.setChecked(True)
+            self.app.processEvents()
+            stop = {'n': 0}
+
+            def interrupted(self_):
+                stop['n'] += 1
+                return cancel_at is not None and stop['n'] >= cancel_at
+            with mock.patch.object(QFileDialog, 'getExistingDirectory', return_value=str(out)), \
+                    mock.patch.object(appmod.SceneExporter, 'start', lambda s: s.run()), \
+                    mock.patch.object(appmod.SceneExporter, 'isInterruptionRequested', interrupted):
+                w.save()
+            return sorted(out.rglob('frame_*.png')), w.status.text()
+        finally:
+            w.playing = False; w.close(); self.app.processEvents()
+
+    def test_same_frames_on_one_core_or_workers(self):
+        from PIL import Image
+        one, _ = self.export(1, 'one')
+        many, _ = self.export(2, 'many')
+        self.assertEqual(parallel_export.LAST, dict(workers=2, frames=len(many)))    # really drawn by 2 workers
+        self.assertGreater(len(one), 20)
+        self.assertEqual(len(one), len(many))
+        for a, b in zip(one, many):
+            self.assertTrue(np.array_equal(np.asarray(Image.open(a)), np.asarray(Image.open(b))), f'{a.name} differs')
+
+    def test_cancel_stops_the_workers(self):
+        frames, status = self.export(2, 'stop', cancel_at=2)
+        self.assertIn('stopped', status.lower())
+
+    def test_worker_count_follows_free_memory(self):
+        gb = 1024 ** 3
+        cores = os.cpu_count() or 1
+        self.assertEqual(parallel_export.timeline_workers(30, free=64 * gb), 0)       # short: one core
+        if cores >= 4:
+            self.assertEqual(parallel_export.timeline_workers(5000, free=3 * gb), 0)  # little memory: one core
+            self.assertEqual(parallel_export.timeline_workers(5000, free=8 * gb), 2)  # half the free memory
+            self.assertLessEqual(parallel_export.timeline_workers(5000, free=512 * gb), parallel_export.TIMELINE_MOST)
+        os.environ['STROKESCRIBE_EXPORT_WORKERS'] = '1'
+        self.assertEqual(parallel_export.timeline_workers(5000, free=64 * gb), 0)     # switched off
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
