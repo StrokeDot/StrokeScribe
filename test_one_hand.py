@@ -3,13 +3,13 @@ hand does one thing at a time (Hand motions and hand-drawn stickers wait for it)
 sticker's hand starts where the hand really is (outside the picture: below the middle, or where
 it was put)."""
 import os
-import tempfile
+from tools.temp_folders import temp_folder
 import unittest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
-os.environ.setdefault('XDG_CONFIG_HOME', tempfile.mkdtemp())
-os.environ.setdefault('STROKESCRIBE_PREVIEW_CACHE', tempfile.mkdtemp())
+os.environ.setdefault('XDG_CONFIG_HOME', temp_folder())
+os.environ.setdefault('STROKESCRIBE_PREVIEW_CACHE', temp_folder())
 from PySide6.QtWidgets import QApplication
 
 APP = QApplication.instance() or QApplication([])

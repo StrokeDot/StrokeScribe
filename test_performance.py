@@ -57,10 +57,11 @@ class PlanningTests(unittest.TestCase):
 class FrameWriterTests(unittest.TestCase):
     def test_frames_are_the_same_pictures(self):
         import tempfile
+        from tools.temp_folders import temp_folder
         from pathlib import Path
         from PySide6.QtGui import QColor, QImage
         from frame_writer import FrameWriter
-        folder = Path(tempfile.mkdtemp())
+        folder = Path(temp_folder())
         a = QImage(64, 36, QImage.Format.Format_ARGB32_Premultiplied); a.fill(QColor(200, 30, 60, 128))
         b = QImage(64, 36, QImage.Format.Format_ARGB32_Premultiplied); b.fill(QColor(10, 220, 60))
         writer = FrameWriter(threads=3)

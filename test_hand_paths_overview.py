@@ -1,12 +1,12 @@
 """exp.41 (the user): Hand paths: every hand way (elements, stickers, Hand motions) in time order,
 one line per hand, and the green / red dots can be dragged there (no jumps)."""
 import os
-import tempfile
+from tools.temp_folders import temp_folder
 import unittest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
-os.environ.setdefault('XDG_CONFIG_HOME', tempfile.mkdtemp())
+os.environ.setdefault('XDG_CONFIG_HOME', temp_folder())
 from PySide6.QtWidgets import QApplication, QDialog
 
 APP = QApplication.instance() or QApplication([])

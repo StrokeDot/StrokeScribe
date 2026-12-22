@@ -2,14 +2,14 @@
 without anything there; stickers should count for Match camera): + Add element → Camera
 position: a step with no picture and no hand, whose camera goes where it is set."""
 import os
-import tempfile
+from tools.temp_folders import temp_folder
 import unittest
 from pathlib import Path
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
-os.environ.setdefault('XDG_CONFIG_HOME', tempfile.mkdtemp())
-os.environ.setdefault('STROKESCRIBE_PREVIEW_CACHE', tempfile.mkdtemp())
+os.environ.setdefault('XDG_CONFIG_HOME', temp_folder())
+os.environ.setdefault('STROKESCRIBE_PREVIEW_CACHE', temp_folder())
 from PySide6.QtWidgets import QApplication, QDialog
 
 APP = QApplication.instance() or QApplication([])
@@ -253,7 +253,7 @@ class KeptWhenSaved(unittest.TestCase):
     def setUp(self):
         from app import Window
         from engine import import_svg
-        self.dir = Path(tempfile.mkdtemp())
+        self.dir = Path(temp_folder())
         self.w = w = Window(); w.show()
         w.set_drawing(import_svg('samples/drawing.svg'))
         for _ in range(20): APP.processEvents()

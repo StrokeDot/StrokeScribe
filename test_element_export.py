@@ -1,12 +1,12 @@
 """exp.21: an element's finished picture as a PNG (transparent) or an SVG, for Filmora."""
 import os
-import tempfile
+from tools.temp_folders import temp_folder
 import unittest
 from pathlib import Path
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
-os.environ.setdefault('XDG_CONFIG_HOME', tempfile.mkdtemp())
+os.environ.setdefault('XDG_CONFIG_HOME', temp_folder())
 from PySide6.QtGui import QImage
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication
@@ -38,7 +38,7 @@ class Window(unittest.TestCase):
         from engine import import_svg
         cls.w = W(); cls.w.show(); APP.processEvents()
         cls.w.set_drawing(import_svg('samples/drawing.svg')); APP.processEvents()
-        cls.dir = Path(tempfile.mkdtemp())
+        cls.dir = Path(temp_folder())
 
     @classmethod
     def tearDownClass(cls):

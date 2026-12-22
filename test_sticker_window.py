@@ -1,13 +1,13 @@
 """exp.60 (the user: a sticker double-clicked opens its own window with what is around it; move,
 size, rotate, colour, shadow)."""
 import os
-import tempfile
+from tools.temp_folders import temp_folder
 import unittest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
-os.environ.setdefault('XDG_CONFIG_HOME', tempfile.mkdtemp())
-os.environ.setdefault('STROKESCRIBE_PREVIEW_CACHE', tempfile.mkdtemp())
+os.environ.setdefault('XDG_CONFIG_HOME', temp_folder())
+os.environ.setdefault('STROKESCRIBE_PREVIEW_CACHE', temp_folder())
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog

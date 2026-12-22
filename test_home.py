@@ -1,7 +1,7 @@
 """exp.107: the Home screen (new project, open, projects as cards)."""
 import json
 import os
-import tempfile
+from tools.temp_folders import temp_folder
 import time
 import unittest
 from pathlib import Path
@@ -36,7 +36,7 @@ class HomeTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
+        self.tmp = Path(temp_folder())
         self.env = mock.patch.dict(os.environ, {'STROKESCRIBE_PROJECTS_FOLDER': str(self.tmp / 'projects')})
         self.env.start()
         (self.tmp / 'projects').mkdir()

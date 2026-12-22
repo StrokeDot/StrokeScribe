@@ -1,13 +1,13 @@
 """exp.27 (the user): the Animation panel is now Drawing; Effects (Move in, Goes out, Loop) and
 Stickers (arrows, circles, lines that draw themselves) are their own panels."""
 import os
-import tempfile
+from tools.temp_folders import temp_folder
 import time
 import unittest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
-os.environ.setdefault('XDG_CONFIG_HOME', tempfile.mkdtemp())
+os.environ.setdefault('XDG_CONFIG_HOME', temp_folder())
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication
 

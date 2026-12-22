@@ -1,13 +1,13 @@
 """exp.33 (the user, like Filmora): dragged clips snap to the playhead and the other clips; the
 right-click menu lines a clip up with another one (start together, when it ends, end together)."""
 import os
-import tempfile
+from tools.temp_folders import temp_folder
 import time
 import unittest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
-os.environ.setdefault('XDG_CONFIG_HOME', tempfile.mkdtemp())
+os.environ.setdefault('XDG_CONFIG_HOME', temp_folder())
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication, QMenu

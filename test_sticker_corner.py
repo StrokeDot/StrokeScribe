@@ -4,13 +4,13 @@ hand is when it finishes (the corner of the camera then), like an element's hand
 the hand at an old spot. Only a Free ending leaves the hand where it was put."""
 import math
 import os
-import tempfile
+from tools.temp_folders import temp_folder
 import unittest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
-os.environ.setdefault('XDG_CONFIG_HOME', tempfile.mkdtemp())
-os.environ.setdefault('STROKESCRIBE_PREVIEW_CACHE', tempfile.mkdtemp())
+os.environ.setdefault('XDG_CONFIG_HOME', temp_folder())
+os.environ.setdefault('STROKESCRIBE_PREVIEW_CACHE', temp_folder())
 from PySide6.QtWidgets import QApplication
 
 APP = QApplication.instance() or QApplication([])

@@ -1,13 +1,13 @@
 """exp.10 (the user: review the code for performance): playback does less work per frame,
 and nothing ticks while the app is idle."""
 import os
-import tempfile
+from tools.temp_folders import temp_folder
 import time
 import unittest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
-os.environ.setdefault('STROKESCRIBE_PREVIEW_CACHE', tempfile.mkdtemp())
+os.environ.setdefault('STROKESCRIBE_PREVIEW_CACHE', temp_folder())
 
 from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtCore import QRectF

@@ -2,12 +2,12 @@
 the Edit path window did not show the green dot. Now: every dot is in view; a hand from outside
 the picture comes in from below the middle; its green dot can be dragged (its own start)."""
 import os
-import tempfile
+from tools.temp_folders import temp_folder
 import unittest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
-os.environ.setdefault('XDG_CONFIG_HOME', tempfile.mkdtemp())
+os.environ.setdefault('XDG_CONFIG_HOME', temp_folder())
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication, QDialog
 

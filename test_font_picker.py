@@ -1,11 +1,11 @@
 """exp.15: the font list shows every font in its own style, with Recent and Favorites on top;
 notices are compact and glide in."""
 import os
-import tempfile
+from tools.temp_folders import temp_folder
 import unittest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-os.environ['XDG_CONFIG_HOME'] = tempfile.mkdtemp()        # a clean settings file
+os.environ['XDG_CONFIG_HOME'] = temp_folder()        # a clean settings file
 from PySide6.QtWidgets import QApplication, QComboBox
 
 APP = QApplication.instance() or QApplication([])

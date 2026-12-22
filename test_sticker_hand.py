@@ -3,13 +3,13 @@ stroke; the hand comes from its resting corner (and the waiting hand leaves it) 
 leaves; a sticker drawn by the hand waits for the element's hand; off by default."""
 import math
 import os
-import tempfile
+from tools.temp_folders import temp_folder
 import time
 import unittest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
-os.environ.setdefault('XDG_CONFIG_HOME', tempfile.mkdtemp())
+os.environ.setdefault('XDG_CONFIG_HOME', temp_folder())
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication
 

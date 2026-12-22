@@ -1,13 +1,13 @@
 """exp.69 (the user: the wheel must only change a control that was clicked; "where is the option
 to return to the corner?"; explanations; one name for the hand's way in and back)."""
 import os
-import tempfile
+from tools.temp_folders import temp_folder
 import unittest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
-os.environ.setdefault('XDG_CONFIG_HOME', tempfile.mkdtemp())
-os.environ.setdefault('STROKESCRIBE_PREVIEW_CACHE', tempfile.mkdtemp())
+os.environ.setdefault('XDG_CONFIG_HOME', temp_folder())
+os.environ.setdefault('STROKESCRIBE_PREVIEW_CACHE', temp_folder())
 from unittest import mock
 
 from PySide6.QtCore import QPoint, QPointF, Qt

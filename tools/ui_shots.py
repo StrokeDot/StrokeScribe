@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import os
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -21,6 +20,8 @@ sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
+
+from tools.temp_folders import temp_folder
 
 
 def main(out):
@@ -97,7 +98,7 @@ def main(out):
     # A picture with a long file name, then Apply image settings.
     try:
         from PIL import Image, ImageDraw
-        folder = Path(tempfile.mkdtemp())
+        folder = Path(temp_folder())
         picture = folder / 'ChatGPT_Image_Oct_20_2026_10_15_33_PM_with_a_long_name.png'
         image = Image.new('RGB', (640, 420), 'white')
         draw = ImageDraw.Draw(image)

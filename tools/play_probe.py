@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import os
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -25,6 +24,8 @@ sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
+
+from tools.temp_folders import temp_folder
 
 
 def main(out):
@@ -35,7 +36,7 @@ def main(out):
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
     out = Path(out); out.mkdir(parents=True, exist_ok=True)
-    tmp = Path(tempfile.mkdtemp())
+    tmp = Path(temp_folder())
     os.environ['STROKESCRIBE_PREVIEW_CACHE'] = str(tmp / 'cache')
     from app import Window
     import tools_kit

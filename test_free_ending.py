@@ -1,13 +1,13 @@
 """exp.38 (the user): At the corner: Free ending: the way back ends where you put it (Edit path:
 drag the red dot); the hand stays there and the next hand starts there."""
 import os
-import tempfile
+from tools.temp_folders import temp_folder
 import time
 import unittest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
-os.environ.setdefault('XDG_CONFIG_HOME', tempfile.mkdtemp())
+os.environ.setdefault('XDG_CONFIG_HOME', temp_folder())
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QImage, QMouseEvent
 from PySide6.QtWidgets import QApplication

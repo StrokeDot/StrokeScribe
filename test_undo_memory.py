@@ -1,12 +1,12 @@
 """exp.42 (the user: a lot of memory): undo steps share the copy of an element that did not
 change (each step used to keep a whole new copy), and undo still brings back the right state."""
 import os
-import tempfile
+from tools.temp_folders import temp_folder
 import unittest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
-os.environ.setdefault('XDG_CONFIG_HOME', tempfile.mkdtemp())
+os.environ.setdefault('XDG_CONFIG_HOME', temp_folder())
 from PySide6.QtWidgets import QApplication
 
 APP = QApplication.instance() or QApplication([])

@@ -3,7 +3,7 @@ the video's size; stacked again (the hand at 150%) they are the video, and the h
 past its edge."""
 import json
 import os
-import tempfile
+from tools.temp_folders import temp_folder
 import time
 import unittest
 from pathlib import Path
@@ -11,8 +11,8 @@ from unittest import mock
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
-os.environ.setdefault('XDG_CONFIG_HOME', tempfile.mkdtemp())
-os.environ.setdefault('STROKESCRIBE_PREVIEW_CACHE', tempfile.mkdtemp())
+os.environ.setdefault('XDG_CONFIG_HOME', temp_folder())
+os.environ.setdefault('STROKESCRIBE_PREVIEW_CACHE', temp_folder())
 import numpy as np
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QImage, QPainter
@@ -62,7 +62,7 @@ class SeparateTests(unittest.TestCase):
         cls.w.close()
 
     def run_export(self, call):
-        out = tempfile.mkdtemp()
+        out = temp_folder()
         with mock.patch('app.QFileDialog.getExistingDirectory', return_value=out):
             call()
         worker = self.w.worker

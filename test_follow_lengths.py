@@ -100,10 +100,10 @@ class InTheWindow(unittest.TestCase):
     lengths worked out after the change (exp.22 read the ones remembered from before it)."""
 
     def test_making_the_chosen_element_longer_pushes_the_next_one_on_another_track(self):
-        import tempfile
+        from tools.temp_folders import temp_folder
         import time
         os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
-        os.environ.setdefault('XDG_CONFIG_HOME', tempfile.mkdtemp())
+        os.environ.setdefault('XDG_CONFIG_HOME', temp_folder())
         from PySide6.QtWidgets import QApplication
         from engine import import_svg
         app = QApplication.instance() or QApplication([])

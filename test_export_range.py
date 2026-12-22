@@ -2,7 +2,7 @@
 Selected Range (Shift+X), Export Selected Range."""
 import json
 import os
-import tempfile
+from tools.temp_folders import temp_folder
 import time
 import unittest
 from pathlib import Path
@@ -10,7 +10,7 @@ from unittest import mock
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
-os.environ.setdefault('XDG_CONFIG_HOME', tempfile.mkdtemp())
+os.environ.setdefault('XDG_CONFIG_HOME', temp_folder())
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QMenu
@@ -47,7 +47,7 @@ class ExportRange(unittest.TestCase):
             time.sleep(.1)
 
     def run_export(self, call):
-        out = tempfile.mkdtemp()
+        out = temp_folder()
         with mock.patch('app.QFileDialog.getExistingDirectory', return_value=out):
             call()
         worker = self.w.worker

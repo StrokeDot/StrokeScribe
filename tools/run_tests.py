@@ -24,6 +24,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 
+from tools.temp_folders import clean as delete_temp_folders
+
 _current = {'name': None, 'since': time.monotonic()}
 
 
@@ -50,6 +52,7 @@ def _watch(limit):
                 print(f'\n--- thread {ident} ---', file=out)
                 traceback.print_stack(frame, file=out)
             out.flush()
+            delete_temp_folders()
             os._exit(3)
 
 
@@ -104,4 +107,5 @@ if __name__ == '__main__':
     # 1.0.1: end at once. After all tests passed, a Windows run hung for minutes while Python
     # shut down what the windows left behind, and the watchdog blamed the last test.
     sys.stdout.flush(); sys.stderr.flush()
+    delete_temp_folders()              # os._exit skips the automatic cleanup
     os._exit(code)

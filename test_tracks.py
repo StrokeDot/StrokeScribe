@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import tempfile
+from tools.temp_folders import temp_folder
 import unittest
 from pathlib import Path
 
@@ -533,7 +534,7 @@ class WindowTests(unittest.TestCase):
         from app import Window
         from projects import save
         w = self.w
-        folder = Path(tempfile.mkdtemp())                              # not the frames folder
+        folder = Path(temp_folder())                              # not the frames folder
         path = folder / 'two.strokescribe'
         save(path, w.project_state())
         other = Window(); other.show()

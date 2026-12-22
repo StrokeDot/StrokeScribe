@@ -2,7 +2,7 @@
 import json
 import shutil
 import subprocess
-import tempfile
+from tools.temp_folders import temp_folder
 import unittest
 import wave
 from pathlib import Path
@@ -35,7 +35,7 @@ class Stream(unittest.TestCase):
     def test_the_same_video_as_from_pngs_with_its_transparency(self):
         from engine import encode_webm
         from stream_encode import WebmStream
-        old, new = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        old, new = Path(temp_folder()), Path(temp_folder())
         data = self.frames(old)
         stream = WebmStream.start(new, 30, 96, 64, 18)
         for d in data:
@@ -50,8 +50,8 @@ class Stream(unittest.TestCase):
     def test_the_sound_is_added_and_the_transparency_kept(self):
         from engine import verify_webm
         from stream_encode import WebmStream
-        folder = Path(tempfile.mkdtemp())
-        data = self.frames(Path(tempfile.mkdtemp()))
+        folder = Path(temp_folder())
+        data = self.frames(Path(temp_folder()))
         sound = folder / 'soundtrack.wav'
         with wave.open(str(sound), 'wb') as f:
             f.setnchannels(2); f.setsampwidth(2); f.setframerate(44100)

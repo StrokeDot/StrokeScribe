@@ -2,13 +2,13 @@
 the library has a kind; a hand row's Library… lists its kind (move-in also the resting
 hands); All hands lists every one."""
 import os
-import tempfile
+from tools.temp_folders import temp_folder
 import unittest
 from pathlib import Path
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
-os.environ['STROKESCRIBE_CONFIG_DIR'] = tempfile.mkdtemp()      # never the real settings
+os.environ['STROKESCRIBE_CONFIG_DIR'] = temp_folder()      # never the real settings
 from PySide6.QtGui import QImage, QColor
 from PySide6.QtWidgets import QApplication
 
@@ -23,7 +23,7 @@ def png(folder, name, shade):
 class HandKinds(unittest.TestCase):
     def setUp(self):
         import library
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = temp_folder()
         self.lib = library.Library(Path(self.tmp) / 'lib')
         src = Path(self.tmp) / 'src'; src.mkdir()
         self.pen = self.lib.add('hands', png(src, 'Hand with pencil.png', 10))

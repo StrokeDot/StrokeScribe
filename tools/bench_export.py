@@ -74,7 +74,10 @@ def main():
         for key in ('keep', 'profile'):
             if getattr(args, key) and n == 0:
                 cmd += ['--' + key, getattr(args, key)]
-        out = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT)
+        # The run ends with os._exit: everything temporary it makes goes in here, deleted after it.
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            out = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT,
+                                 env={**os.environ, 'TEMP': tmp, 'TMP': tmp})
         line = next((l for l in out.stdout.splitlines() if l.startswith('RESULT ')), None)
         if line is None:
             print(out.stdout[-2000:], out.stderr[-3000:]); sys.exit(1)

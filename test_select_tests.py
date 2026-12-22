@@ -1,5 +1,5 @@
 """Quick-check test selection (tools/select_tests.py)."""
-import tempfile
+from tools.temp_folders import temp_folder
 import unittest
 from pathlib import Path
 
@@ -8,7 +8,7 @@ from tools.select_tests import CORE, select
 
 class SelectTests(unittest.TestCase):
     def make_repo(self, files):
-        folder = Path(tempfile.mkdtemp())
+        folder = Path(temp_folder())
         for name, text in files.items():
             (folder / name).write_text(text, encoding='utf-8')
         return folder
