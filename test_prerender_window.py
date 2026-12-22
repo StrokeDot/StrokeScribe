@@ -131,6 +131,45 @@ class PrerenderWindowTests(unittest.TestCase):
         w.close(); self.app.processEvents()
         self.assertFalse(any(p.is_file() for p in Path(self.tmp.name).rglob('*')))
 
+    def test_kept_render_is_found_after_reopening(self):
+        """HENRY II (the owner: "Keep the render" never worked, every reopen rendered again):
+        the element being opened looked changed while it loaded and got a new revision, so its
+        kept frames were never found. Pre-render, close, open the project again: all ready."""
+        import projects
+        from app import Window
+        from prerender_dialog import set_keep_render
+        set_keep_render(True)
+        try:
+            w = self.w
+            from engine import import_svg
+            w.add_scene(); w.set_drawing(import_svg(HERE / 'samples' / 'arthur-headset-traced.svg'))
+            w.duration.setValue(1.); self.app.processEvents()      # two elements, the second open
+            self.run_prerender()
+            ready, total = w.ready_frames()
+            self.assertEqual(ready, total)
+            with tempfile.TemporaryDirectory() as folder:
+                path = projects.save(Path(folder) / 'kept', w.project_state())
+                w.close(); self.app.processEvents()
+                again = Window(); again.show()
+                try:
+                    again.confirm_leave_project = lambda *a, **k: True
+                    # Opening shows "Preparing scene…" when a brush plan is made, and the render bar
+                    # is redrawn then, while the element is only half loaded (the owner's case).
+                    real_set = Window.set_drawing
+
+                    def set_drawing(win, *a, **k):
+                        win.update_render_bar()
+                        return real_set(win, *a, **k)
+                    from unittest import mock
+                    with mock.patch.object(Window, 'set_drawing', set_drawing):
+                        again._open_project(str(path), projects)
+                    again.refresh(); self.app.processEvents()
+                    self.assertEqual(again.ready_frames(), (total, total))      # nothing to render again
+                finally:
+                    again.playing = False; again.close(); self.app.processEvents()
+        finally:
+            set_keep_render(False)
+
     def test_keep_render_setting(self):
         from prerender_dialog import keep_render, set_keep_render
         set_keep_render(True)

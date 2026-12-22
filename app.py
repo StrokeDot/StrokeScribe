@@ -4348,9 +4348,14 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         self._scene_cache={}
         if not self._restoring:
             self.project_undo=[];self.project_redo=[]   # another project: nothing of this one to undo
-        self.apply_scene_state(main)
-        self.adopt_legacy_titles()
-        self.sync_workspace()
+        self._rev_hold=True                  # HENRY II: see current_rev
+        try:
+            self.apply_scene_state(main)
+            self.adopt_legacy_titles()
+            self.sync_workspace()
+        finally:
+            self._rev_hold=False
+        self._rev_fp=None                    # as opened = as saved: its frames stay ready
         self.settle_rev()
         self.fill_scenes()
         self.make_missing_thumbs()
@@ -4726,6 +4731,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         self.scene_index=k
         self._rev_fp=None                          # its saved revision holds until it changes
         self._entering_scene=True                  # loading a scene is not new artwork
+        self._rev_hold=True                        # HENRY II: see current_rev
         try:
             if state is not None:
                 self.apply_scene_state(state)
@@ -4737,6 +4743,8 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             QMessageBox.warning(self,'Scene',f'Scene {k+1} could not be opened: {exc}')
         finally:
             self._entering_scene=False
+            self._rev_hold=False
+        self._rev_fp=None                          # HENRY II: the loaded element is the saved one
         applog.info('Editing element %d of %d',k+1,len(self.scenes))
         self.scenes[k]['state']=None              # lives in the editor now
         saved=self.scenes[k].pop('history',None)   # its own undo history, kept while it was not edited
@@ -8023,6 +8031,12 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
     def current_rev(self):
         """The edited element's revision: a new one whenever what it shows changes."""
         uid,rev=self.scene_rev(self.scene_index)
+        if getattr(self,'_rev_hold',False):
+            # HENRY II (the owner: "Keep the render" never worked): while an element is being
+            # loaded (opening a project, switching elements) it is half there and looked changed,
+            # so it got a new revision and none of its kept frames were found again. Its saved
+            # revision holds; the loaded element is compared from when loading is done.
+            return uid,rev
         fp=self.edited_fingerprint()
         seen=getattr(self,'_rev_fp',None)
         if seen is None:
