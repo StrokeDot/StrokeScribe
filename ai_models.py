@@ -54,7 +54,7 @@ class ImageModel:
     license_url: str
     commercial: str             # plain-language summary of the license
     needs_acceptance: bool      # show the license and ask before downloading
-    tasks: tuple                # 'generate', 'edit'
+    tasks: tuple                # 'generate', 'remix', 'edit'
     variants: tuple             # largest first
     shared: tuple               # text encoder, VAE, speed-up LoRA (all variants)
     min_ram_gb: float
@@ -129,7 +129,7 @@ FLUX2_KLEIN = ImageModel(
     id='flux2_klein_4b', name='FLUX.2 [klein] 4B', maker='Black Forest Labs',
     license='Apache 2.0', license_url='https://www.apache.org/licenses/LICENSE-2.0',
     commercial='Free for any use, including commercial.', needs_acceptance=False,
-    tasks=('generate', 'edit'),
+    tasks=('generate', 'remix', 'edit'),
     summary='Small and fast: creates images from text and edits images, in seconds.',
     variants=(
         Variant('bf16', 'Full quality (BF16)', 11,
@@ -150,7 +150,7 @@ FLUX2_DEV = ImageModel(
     commercial='The model is for non-commercial use. Check the license before using it in '
                'anything you sell; ask Black Forest Labs for a commercial license.',
     needs_acceptance=True,
-    tasks=('generate', 'edit'),
+    tasks=('generate', 'remix', 'edit'),
     summary='Highest quality, very large (32B). Needs a lot of memory and is slow on smaller cards.',
     variants=(
         Variant('fp8', 'Full quality (FP8)', 38,
@@ -172,7 +172,42 @@ FLUX2_DEV = ImageModel(
     min_ram_gb=32, good_ram_gb=64, steps=8,
 )
 
-MODELS = (QWEN_EDIT, FLUX2_KLEIN, FLUX2_DEV)    # exp.7: no sound model (no Create a sound)
+# HENRY II (the owner: a model downloaded in OpenLab "should be here also"): the same models and
+# the same files as OpenLab's catalog.rs, in the same shared engine folder.
+Z_IMAGE = ImageModel(
+    id='z_image_turbo', name='Z-Image Turbo', maker='Alibaba (Tongyi)',
+    license='Apache 2.0', license_url='https://www.apache.org/licenses/LICENSE-2.0',
+    commercial='Free for any use, including commercial.', needs_acceptance=False,
+    tasks=('generate', 'remix'),
+    summary='Very realistic photos and good text in images, in about 9 steps.',
+    variants=(
+        Variant('bf16', 'Full quality (BF16)', 14,
+                _f('Comfy-Org/Z-Image-Turbo/resolve/main/split_files/diffusion_models/'
+                   'z_image_turbo_bf16.safetensors', 'diffusion_models', 12309866400)),
+    ),
+    shared=(KLEIN_TEXT, _f('Comfy-Org/Z-Image-Turbo/resolve/main/split_files/vae/ae.safetensors',
+                           'vae', 335304388)),
+    min_ram_gb=16, good_ram_gb=32, steps=9,
+)
+
+QWEN_IMAGE = ImageModel(
+    id='qwen_image_2512', name='Qwen-Image 2512', maker='Alibaba (Qwen)',
+    license='Apache 2.0', license_url='https://www.apache.org/licenses/LICENSE-2.0',
+    commercial='Free for any use, including commercial.', needs_acceptance=False,
+    tasks=('generate', 'remix'),
+    summary='Large model: best at long prompts, posters and text. Slower.',
+    variants=(
+        Variant('q4', 'Balanced (GGUF Q4_K_M)', 15,
+                _f('unsloth/Qwen-Image-2512-GGUF/resolve/main/qwen-image-2512-Q4_K_M.gguf',
+                   'diffusion_models', 13299575328), 'gguf'),
+    ),
+    shared=(QWEN_TEXT, QWEN_VAE,
+            _f('lightx2v/Qwen-Image-2512-Lightning/resolve/main/'
+               'Qwen-Image-2512-Lightning-4steps-V1.0-bf16.safetensors', 'loras', 849608296)),
+    min_ram_gb=16, good_ram_gb=32, steps=4,
+)
+
+MODELS = (QWEN_EDIT, FLUX2_KLEIN, Z_IMAGE, QWEN_IMAGE, FLUX2_DEV)    # exp.7: no sound model
 BY_ID = {m.id: m for m in MODELS}
 
 
@@ -233,11 +268,6 @@ def choose_variant(model, hw):
     memory at all (or no NVIDIA card).
     """
     smallest = model.variants[-1]
-    if 'sound' in model.tasks:
-        # Small enough for the processor; a graphics card only makes it faster.
-        if hw.ram_gb is not None and hw.ram_gb < model.min_ram_gb:
-            return smallest, FIT_NO
-        return smallest, FIT_GOOD if hw.nvidia else FIT_SLOW
     if not hw.nvidia or not hw.vram_gb:
         return smallest, FIT_NO
     usable = hw.vram_gb - .5          # the desktop uses a little of the card

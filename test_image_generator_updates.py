@@ -151,7 +151,6 @@ class DrawerTests(unittest.TestCase):
         d.prompt.setPlainText("keep this image prompt")
         d.seed.setValue(1701)
         d.result_path = str(path)
-        d.show_result()
         self.show_drawer()
         QTest.keyClick(d.prompt, Qt.Key.Key_Escape)
         QTest.qWait(300)
@@ -173,7 +172,8 @@ class DrawerTests(unittest.TestCase):
             APP.processEvents()
             self.assertLessEqual(d.minimumSizeHint().width(), 1000)
             self.assertLessEqual(d.main_panel.geometry().right(), drawer.geometry().left())
-            self.assertGreaterEqual(d.preview.width(), 280)
+            self.assertGreaterEqual(d.composer.width(), 280)
+            self.assertLessEqual(d.composer.geometry().right(), d.main_panel.width())
 
     def test_title_bar_close_closes_dialog_not_just_panel(self):
         self.show_drawer()

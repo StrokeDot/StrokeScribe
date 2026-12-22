@@ -63,7 +63,7 @@ class ModelChoiceTests(unittest.TestCase):
             if 'sound' in model.tasks:
                 continue
             for variant in model.variants:
-                for image in ((None, 'in.png') if 'generate' in model.tasks else ('in.png',)):
+                for image in ((None,) if 'generate' in model.tasks else ()) + (('in.png',) if 'edit' in model.tasks else ()):
                     g = build(model, variant, LINE_ART_PROMPT, 123, image_name=image, ram_gb=64)
                     types = {n['class_type'] for n in g.values()}
                     self.assertIn('SaveImage', types)
@@ -84,7 +84,7 @@ class ModelChoiceTests(unittest.TestCase):
                     if isinstance(value, list) and len(value) == 2 and isinstance(value[0], str):
                         self.assertIn(value[0], g)
         names = ['input.png', 'input2.png', 'input3.png', 'input4.png']
-        for model in ai_models.MODELS:
+        for model in [m for m in ai_models.MODELS if 'edit' in m.tasks]:
             g = build(model, model.variants[0], 'x', 1, images=names, ram_gb=64)
             links_ok(g)
             loads = sorted(n['inputs']['image'] for n in g.values() if n['class_type'] == 'LoadImage')
@@ -95,6 +95,18 @@ class ModelChoiceTests(unittest.TestCase):
         self.assertEqual(g['28']['inputs']['denoise'], .4)
         self.assertEqual(g['25']['inputs']['latent_image'], ['13', 0])
         self.assertNotIn('ReferenceLatent', {n['class_type'] for n in g.values()})
+        # OpenLab's other two models: create at an exact size (1080 is not divisible by 16) and remix.
+        for model in (ai_models.Z_IMAGE, ai_models.QWEN_IMAGE):
+            g = build(model, model.variants[0], 'x', 1, width=1080, height=1350, ram_gb=64)
+            links_ok(g)
+            self.assertEqual(g['10']['inputs']['width'], 1088)
+            self.assertEqual((g['89']['inputs']['width'], g['89']['inputs']['height']), (1080, 1350))
+            self.assertEqual(g['13']['inputs']['images'], ['89', 0])
+            g = build(model, model.variants[0], 'x', 1, images=['input.png'], remix=.4, ram_gb=64)
+            links_ok(g)
+            self.assertEqual((g['11']['inputs']['denoise'], g['11']['inputs']['latent_image']), (.4, ['42', 0]))
+            with self.assertRaises(ValueError):
+                build(model, model.variants[0], 'x', 1, images=['input.png'])
         with self.assertRaises(ValueError):
             build(ai_models.QWEN_EDIT, ai_models.QWEN_EDIT.variants[0], 'x', 1, images=['a'], remix=.5)
         self.assertIn('ran out of memory', ai_engine.friendly_error('CUDA out of memory. Tried'))
@@ -368,15 +380,14 @@ class CreateImageWindowTests(unittest.TestCase):
             dialog.set_task('edit')                             # each tab keeps its own pictures
             self.assertEqual(dialog.inputs.paths, [str(a), str(b)])
             dialog.on_result(str(b))
-            self.assertTrue(dialog.keep_editing_button.isEnabled())
-            self.assertEqual(len(dialog.history), 1)
-            dialog.keep_editing()
+            self.assertEqual(len(dialog.turns), 1)
+            dialog.turns[0].keep_button.click()
             self.assertEqual(dialog.task, 'edit')
-            self.assertEqual(dialog.inputs.paths, [str(dialog.history[0][1] or b)])
+            self.assertEqual(dialog.inputs.paths, [dialog.turns[0].kept or str(b)])
             self.assertEqual(dialog.prompt.toPlainText(), '')
             dialog.set_task('remix')
             self.assertTrue(dialog.strength.isVisibleTo(dialog))
-            self.assertFalse(any('Qwen' in dialog.model_box.itemText(i) for i in range(dialog.model_box.count())))
+            self.assertFalse(any('Qwen-Image-Edit' in dialog.model_box.itemText(i) for i in range(dialog.model_box.count())))
         finally:
             dialog.close()
 
@@ -398,8 +409,9 @@ class CreateImageWindowTests(unittest.TestCase):
             self.assertEqual(dialog.prompt.toPlainText(), LINE_ART_PROMPT)
             dialog.set_task('generate')
             names = [dialog.model_box.itemText(i) for i in range(dialog.model_box.count())]
-            self.assertEqual(len(names), 2)
-            self.assertFalse(any('Qwen' in n for n in names))         # editor only
+            self.assertEqual(len(names), 4)
+            self.assertIn('FLUX.2 [klein]', names[0])                 # the quick one first, as in OpenLab
+            self.assertFalse(any('Edit' in n for n in names))         # editor only
             dialog.model_box.setCurrentIndex(
                 next(i for i, n in enumerate(names) if 'dev' in n))
             self.assertTrue(dialog.accept_license.isVisibleTo(dialog))
@@ -416,7 +428,7 @@ class CreateImageWindowTests(unittest.TestCase):
             drawing_pair()[1].save(out)
             dialog.set_task('lineart')
             dialog.on_result(str(out))
-            self.assertTrue(dialog.use_button.isEnabled())
+            self.assertTrue(dialog.turns[-1].use_button.isEnabled())
             dialog.use()
             # The picture is drawn from its copy in the Library → Images (the engine folder is temporary).
             import library

@@ -139,13 +139,20 @@ class SmoothGeneratorTests(unittest.TestCase):
         finally:
             d.live_update_worker = None
 
-    def test_placeholder_has_icon_heading_and_explanation_after_reset(self):
+    def test_opening_page_offers_ideas_and_comes_back_with_new_chat(self):
         d=self.dialog
-        d.show();d.show_result()
-        text=' '.join(x.text() for x in d.preview.findChildren(QLabel))
-        self.assertIn('The result appears here.',text)
-        self.assertIn('Generate an image from your prompt',text)
-        self.assertTrue(d.preview.findChild(QLabel,'resultPlaceholderIcon') is not None)
+        d.show();APP.processEvents()
+        self.assertTrue(d.hello.isVisible())
+        self.assertFalse(d.settings_panel.isVisible(),'Technical information starts closed')
+        d.hello.cards[0].click()
+        self.assertEqual((d.task,d.prompt.toPlainText()),('generate',d.hello.cards[0].accessibleName()))
+        image=Path(self.tmp.name)/'made.png'
+        pix=QPixmap(60,40);pix.fill(QColor('#7954dc'));pix.save(str(image))
+        with patch('create_image_dialog.keep_in_library',return_value=None):
+            d.on_result(str(image))
+        self.assertFalse(d.hello.isVisible())
+        d.new_chat()
+        self.assertTrue(d.hello.isVisible());self.assertEqual(d.turns,[])
 
     def test_busy_motion_updates_at_display_rate_without_inventing_progress(self):
         d=self.dialog

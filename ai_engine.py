@@ -774,6 +774,7 @@ class Engine:
         self._diagnostics=None
         self.activity=None
         self.engine_pid=None
+        self.loaded_model=''        # HENRY II: the model used last, '' after a (re)start
         self.started_at=None
         self._exit_reported=False
 
@@ -827,6 +828,7 @@ class Engine:
                              stderr=subprocess.STDOUT, text=True, errors='replace',
                              creationflags=NO_WINDOW)
         self._owned_process = owner
+        self.loaded_model = ''
         proc = self.proc = owner.proc
         self.started_at=time.monotonic();self._exit_reported=False
         self.engine_pid=proc.pid if os.name!='nt' else None
@@ -910,6 +912,12 @@ class Engine:
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode(errors='replace')
             raise RuntimeError('The AI engine rejected the request: ' + detail[:600]) from exc
+
+    def free_memory(self):
+        """HENRY II (OpenLab): unload the last model before another one is used, so its memory
+        does not slow the next one down."""
+        try:self._post('/free',{'unload_models':True,'free_memory':True})
+        except Exception as exc:self.record('Could not unload the previous model: '+str(exc)[:200])
 
     # -- jobs
     def put_input(self, image_path):

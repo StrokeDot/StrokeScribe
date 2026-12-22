@@ -92,15 +92,14 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{'STROKESCRIBE_
     frames[0].save(out/'panel-transition.gif',save_all=True,
                    append_images=frames[1:],duration=30,loop=0)
     import time
-    dialog.running_task=dialog.task
-    dialog.work=dict(percent=35,text='Creating… 35%',started=time.monotonic())
-    dialog.work_timer.start()
+    turn=dialog._add_turn(dict(task='generate',model='flux2_klein_4b',variant='bf16',prompt='A friendly coffee cup',
+                               images=[],size='Wide 16:9',strength=60,seed=1))
+    turn.start(); turn.progress(35,'Creating… 35%')
     frames=[]
     for _ in range(30):
-        QTest.qWait(16);frames.append(frame(dialog.preview))
+        QTest.qWait(16);frames.append(frame(turn.picture))
     frames[0].save(out/'generation-waiting-motion.gif',save_all=True,
                    append_images=frames[1:],duration=20,loop=0)
-    dialog.work_timer.stop();dialog.running_task=None
     dialog.close()
 # Small preview via CI logs for remote visual inspection.
 import base64

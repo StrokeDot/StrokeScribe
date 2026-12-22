@@ -32,11 +32,12 @@ class CreateImageTests(unittest.TestCase):
             os.environ['STROKESCRIBE_CONFIG_DIR'] = self._old
         self.tmp.cleanup()
 
-    def test_tabs_keep_prompt_and_result(self):
+    def test_tabs_keep_prompt_and_results_wait_in_line(self):
         from PySide6.QtGui import QImage, QColor
+        from unittest import mock
         from ai_models import Hardware
         from ai_workflows import LINE_ART_PROMPT
-        from create_image_dialog import CreateImageDialog, GENERATE_PROMPT
+        from create_image_dialog import CreateImageDialog
         image = Path(self.tmp.name) / 'art.png'
         q = QImage(64, 48, QImage.Format.Format_RGB32); q.fill(QColor('white')); q.save(str(image))
         d = CreateImageDialog(None, str(image), lambda *a: None,
@@ -45,28 +46,36 @@ class CreateImageTests(unittest.TestCase):
             # Your own words stay when you switch tabs; the button brings back the suggested prompt.
             d.prompt.setPlainText('my own words')
             d.set_task('generate')
-            self.assertEqual(d.prompt.toPlainText(), GENERATE_PROMPT)
+            self.assertEqual(d.prompt.toPlainText(), '')
+            d.prompt.setPlainText('a cup'); d.set_task('edit')
+            self.assertEqual(d.prompt.toPlainText(), 'a cup')         # Create, Remix and Edit share the box
             d.set_task('lineart')
             self.assertEqual(d.prompt.toPlainText(), 'my own words')
             d.suggested_button.click()
             self.assertEqual(d.prompt.toPlainText(), LINE_ART_PROMPT)
-            # Working: the animation is drawn in the result well.
-            d.set_task('generate')
-            d.running_task = 'generate'; d.memory['generate'] = dict(prompt='a cup', source=None)
-            d.work.update(percent=30, text='Creating… 30%', started=0.)
-            d.paint_working()
-            self.assertFalse(d.preview.pixmap().isNull())
-            # Switch tabs while it works: the picture waits on its own tab.
-            d.set_task('lineart')
-            out = Path(self.tmp.name) / 'made.png'
-            q.save(str(out))
-            d.on_result(str(out))
-            self.assertIsNone(d.result_path)                          # not on the line-art tab
-            self.assertIn('ready', d.status.text())
-            d.set_task('generate')
-            self.assertEqual(d.result_path, str(out))
-            self.assertTrue(d.use_button.isEnabled())
-            self.assertFalse(d.preview.pixmap().isNull())
+            # HENRY II (OpenLab): sending empties the box; a second one waits for the first.
+            d.set_task('edit'); d._ready = True; d._prompt_changed()
+            started = []
+            with mock.patch.object(d, '_start', side_effect=lambda worker, done: started.append(worker)), \
+                 mock.patch.object(d, '_workers_busy', side_effect=lambda cancel=False: bool(started)):
+                d.generate()
+                self.assertEqual((d.task, d.prompt.toPlainText(), d.attached), ('generate', '', []))
+                d._ready = True
+                d.prompt.setPlainText('a house'); d.generate()
+                self.assertEqual([t.state for t in d.turns], ['running', 'queued'])
+                self.assertEqual(started[0].kw['image_path'], [str(image)])
+                out = Path(self.tmp.name) / 'made.png'; q.save(str(out))
+                d.on_result(str(out))
+                self.assertEqual((d.turns[0].state, d.result_path), ('done', str(out)))
+                started.clear(); d._next()
+                self.assertEqual((d.turns[1].state, len(started)), ('running', 1))
+                d.on_failed('The graphics card ran out of memory.')
+                self.assertEqual(d.turns[1].state, 'error')
+            self.assertFalse(d.turns[0].picture.pixmap().isNull())
+            # Closing the window does not lose the finished ones (same app session).
+            again = CreateImageDialog(None, None, None, d.engine, Hardware('NVIDIA RTX', 16., 32., True))
+            self.assertEqual([t.path for t in again.turns], [str(out)])
+            again.close()
         finally:
             d.close()
 

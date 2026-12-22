@@ -7,17 +7,7 @@ inputs.
 """
 from __future__ import annotations
 
-from ai_models import FLUX2_DEV, FLUX2_KLEIN, QWEN_EDIT
-
-# Ready descriptions for the three drawing sounds (Create sound).
-SOUND_PROMPTS = {
-    'Pencil': 'close-up recording of a graphite pencil drawing and scratching on paper, dry crisp '
-              'paper texture, steady strokes, quiet room, no music, no voices',
-    'Brush': 'close-up recording of a soft paintbrush painting on thick paper, gentle wet bristle '
-             'swishes, quiet room, no music, no voices',
-    'Eraser': 'close-up recording of a rubber eraser rubbing back and forth on paper, quiet room, '
-              'no music, no voices',
-}
+from ai_models import FLUX2_DEV, FLUX2_KLEIN, QWEN_EDIT, QWEN_IMAGE, Z_IMAGE
 
 LINE_ART_PROMPT = (
     'Redraw this image as clean black line art on a pure white background, like a '
@@ -175,25 +165,80 @@ def _flux2(model, variant, prompt, seed, width, height, image_name, ram_gb, pref
     return g
 
 
+def _ksampler(model, variant, prompt, seed, width, height, image_name, ram_gb, prefix, remix):
+    """HENRY II (OpenLab): Z-Image Turbo and Qwen-Image 2512, create or remix."""
+    z = model is Z_IMAGE
+    g = {
+        '1': _model_loader(variant),
+        '2': {'class_type': 'CLIPLoader', 'inputs': {
+            'clip_name': _shared(model, ram_gb, 'text_encoders').name,
+            'type': 'lumina2' if z else 'qwen_image', 'device': 'default'}},
+        '3': {'class_type': 'VAELoader', 'inputs': {'vae_name': _shared(model, ram_gb, 'vae').name}},
+        '5': {'class_type': 'ModelSamplingAuraFlow', 'inputs': {'model': ['1', 0], 'shift': 3.0 if z else 3.1}},
+        '8': {'class_type': 'CLIPTextEncode', 'inputs': {'clip': ['2', 0], 'text': prompt}},
+    }
+    model_ref = ['5', 0]
+    if z:
+        g['9'] = {'class_type': 'ConditioningZeroOut', 'inputs': {'conditioning': ['8', 0]}}
+    else:
+        g['7'] = {'class_type': 'LoraLoaderModelOnly', 'inputs': {
+            'model': ['5', 0], 'lora_name': _shared(model, ram_gb, 'loras').name, 'strength_model': 1.0}}
+        model_ref = ['7', 0]
+        g['9'] = {'class_type': 'CLIPTextEncode', 'inputs': {'clip': ['2', 0], 'text': ''}}
+    if remix is not None:
+        g['40'] = {'class_type': 'LoadImage', 'inputs': {'image': image_name}}
+        g['41'] = {'class_type': 'ImageScaleToTotalPixels', 'inputs': {
+            'image': ['40', 0], 'upscale_method': 'area', 'megapixels': 1.0, 'resolution_steps': 1}}
+        g['42'] = {'class_type': 'VAEEncode', 'inputs': {'pixels': ['41', 0], 'vae': ['3', 0]}}
+        latent, denoise = ['42', 0], min(1., max(.05, float(remix)))
+    else:
+        g['10'] = {'class_type': 'EmptySD3LatentImage', 'inputs': {
+            'width': int(width), 'height': int(height), 'batch_size': 1}}
+        latent, denoise = ['10', 0], 1.0
+    g['11'] = {'class_type': 'KSampler', 'inputs': {
+        'model': model_ref, 'seed': int(seed), 'steps': model.steps, 'cfg': 1.0,
+        'sampler_name': 'res_multistep' if z else 'euler', 'scheduler': 'simple',
+        'positive': ['8', 0], 'negative': ['9', 0], 'latent_image': latent, 'denoise': denoise}}
+    g['12'] = {'class_type': 'VAEDecode', 'inputs': {'samples': ['11', 0], 'vae': ['3', 0]}}
+    g['13'] = {'class_type': 'SaveImage', 'inputs': {'images': ['12', 0], 'filename_prefix': prefix}}
+    return g
+
+
 def build(model, variant, prompt, seed, image_name=None, width=1344, height=768, ram_gb=None,
-          prefix='StrokeScribe', seconds=6., images=None, remix=None):
+          prefix='StrokeScribe', images=None, remix=None):
     """Workflow for a task: with image_name (or up to three `images`) it edits them, otherwise
-    it creates one. remix (0.05-1): redraw the first image by that much (FLUX.2 only)."""
+    it creates one. remix (0.05-1): redraw the first image by that much."""
+    names = _names(image_name, images)
+    if remix is not None and not names:
+        raise ValueError('Remix needs an image: add one first.')
     if model is QWEN_EDIT:
-        if not _names(image_name, images):
+        if not names:
             raise ValueError('Qwen-Image-Edit edits an image: choose an image first.')
         if remix is not None:
-            raise ValueError('Qwen-Image-Edit cannot remix: choose a FLUX.2 model.')
+            raise ValueError('Qwen-Image-Edit cannot remix: choose another model.')
         return qwen_edit(variant, image_name, prompt, seed, ram_gb, prefix, images=images)
+    # The models need sizes divisible by 16 (1080 is not): draw a little bigger, then trim (OpenLab).
+    w, h = -(-int(width) // 16) * 16, -(-int(height) // 16) * 16
     if model in (FLUX2_KLEIN, FLUX2_DEV):
-        if remix is not None and not _names(image_name, images):
-            raise ValueError('Remix needs an image: add one first.')
-        return _flux2(model, variant, prompt, seed, width, height, image_name, ram_gb, prefix,
-                      images=images, remix=remix)
-    raise ValueError('Unknown model')
+        g = _flux2(model, variant, prompt, seed, w, h, image_name, ram_gb, prefix, images=images, remix=remix)
+    elif model in (Z_IMAGE, QWEN_IMAGE):
+        if names and remix is None:
+            raise ValueError(f'{model.name} cannot edit: choose another model.')
+        g = _ksampler(model, variant, prompt, seed, w, h, names[0] if names else None, ram_gb, prefix, remix)
+    else:
+        raise ValueError('Unknown model')
+    if not names and (w, h) != (int(width), int(height)):
+        out = next(n for n in g.values() if n['class_type'] == 'SaveImage')
+        g['89'] = {'class_type': 'ImageScale', 'inputs': {
+            'image': out['inputs']['images'], 'upscale_method': 'lanczos', 'width': int(width),
+            'height': int(height), 'crop': 'center'}}
+        out['inputs']['images'] = ['89', 0]
+    return g
 
 
-SIZES = {  # width, height (multiples of 16, about one megapixel)
+SIZES = {  # width, height (OpenLab's list)
     'Wide 16:9': (1344, 768), 'Landscape 4:3': (1152, 864), 'Square 1:1': (1024, 1024),
-    'Portrait 3:4': (864, 1152), 'Tall 9:16': (768, 1344),
+    'Portrait 3:4': (864, 1152), 'Tall 9:16': (768, 1344), 'Thumbnail (YouTube)': (1280, 720),
+    'Landscape Full HD': (1920, 1080), 'Vertical post 4:5': (1080, 1350), 'Large square': (1536, 1536),
+    'Large wide 16:9': (2048, 1152), 'Large tall 9:16': (1152, 2048),
 }
