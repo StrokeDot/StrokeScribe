@@ -1,4 +1,4 @@
-Written by: HENRY II · Date: 2026-12-22
+Written by: HENRY II · Date: 2026-12-23
 
 # HANDOFF: StrokeScribe
 One living file. `handoffs/` is the archive (001–025, FEEDBACK files): open one only for a specific fact.
@@ -13,13 +13,15 @@ One living file. `handoffs/` is the archive (001–025, FEEDBACK files): open on
   the picture will appear, a nice loading animation there, and say what Remix, Edit and Line art are.
 - "There was a smooth opener when you click engine and models, and also to close. I don't know why you removed that":
   a redesign keeps the existing animations. VRAM measured as in OpenLab (peak per picture, plus a live meter).
+- Home: "let's have a render folder … see the space occupied and per file, and if you want to decide to delete them,
+  because they're getting big."
 - Reports: "It's so confusing… I have no idea where we are." Short and plain: what is done, what to try.
 - Faster pre-render and export without losing quality; kept renders must survive closing the app.
 
 ## Current state
-- NOT PUSHED: 4639975, c38c9c6, d18cb83, f625662, ed91746 (exp73), e578576, 35b1b9a, 19a690c, 7edb72a, 660e7df, 5ff7709, 42539fb, 1244923, 07d492b + this file
+- NOT PUSHED: 4639975, c38c9c6, d18cb83, f625662, ed91746 (exp73), e578576, 35b1b9a, 19a690c, 7edb72a, 660e7df, 5ff7709, 42539fb, 1244923, 07d492b, 37600bb, 0b2ba68 + this file
   (branch proto/1.0.1-exp74). exp72 (e00b496) is pushed, not merged into the dev branch.
-- Live in this folder. Rollback: slide and VRAM `git revert 42539fb`; the whole new window: revert 42539fb, 660e7df, then 19a690c; of all exp74: `git switch proto/1.0.1-exp73`.
+- Live in this folder. Rollback: Renders folder `git revert 0b2ba68`; slide and VRAM `git revert 42539fb`; the whole new window: revert 42539fb, 660e7df, then 19a690c; of all exp74: `git switch proto/1.0.1-exp73`.
 - Uncommitted, not from this session: AGENTS.md, CLAUDE.md (rules sync), "Mario Portrait 3.png" (never commit).
 
 ## Open: the owner tests or decides
@@ -30,12 +32,13 @@ One living file. `handoffs/` is the archive (001–025, FEEDBACK files): open on
 4. Paint modes, AI parts, Match camera, separate exports in Filmora (010–021): no written OK found.
 5. Delete the old engine copy `%LOCALAPPDATA%\StrokeScribe\ai-engine.c-backup` (62 GB)? (003, 004) Look first.
 6. "Through / Near the corner" sticker options, resting hand in the "This element" preview, action logging (001).
+7. Home > Renders folder (renders.py): sizes, ticking, deleting to the Recycle Bin. A real delete was not tried by me.
 
 ## Open: to do or find out
 1. Shipping, only on OK: version bump, README section, and these modules in both workflow test chains (2 places each):
    test_engine_move, test_local_update, test_hand_out_of_camera, test_rest_hand_moves, test_hand_ways_same,
    test_save_blocked, test_hand_camera_move, test_hand_scope, test_pencil_see_through, test_picker_speed,
-   test_finish_sweep, test_paint_layers, test_match_camera, test_separate_export, test_temp_folders (check each first).
+   test_finish_sweep, test_paint_layers, test_match_camera, test_separate_export, test_temp_folders, test_renders (check each first).
 2. Tests failing before exp74's last change too: test_part_c test_hand_tab_and_letter_detail (expects no 'rest' hand
    picture); test_ui_control_regression (font_select hidden, 009); tearDown "locked strokescribe.log" in the first
    main-window test of a process (test_ai, test_generator_polish, test_project_lifecycle, test_setup); test_motion_start passes, then crashes as the process ends (8 of 8 runs, also before 2026-12-23).
@@ -66,6 +69,11 @@ One living file. `handoffs/` is the archive (001–025, FEEDBACK files): open on
   ai_workflows.py (recipes), ai_engine.py (engine).
 
 ## Last sessions
+- 2026-12-23 II (2): Home > Renders folder: exports and pre-render frames with sizes, delete. Places come from the log
+  once, then each export adds its own (render-places.json). Security: only export folders in a known place can go, links
+  not followed, export being made is protected. test_home had emptied the real preview-cache: tests now use their own.
+  test_segment_cache and test_prerender_window share the real "Keep the render" setting (registry): never run them at
+  the same time, and check the setting after. No open item closed. Lesson added.
 - 2026-12-23 II: tests and tools/bench_* left frame folders in %TEMP% (9 GB on 22 Dec). Tests now use
   `temp_folder()` from tools/temp_folders.py, never `tempfile.mkdtemp()` (test_temp_folders guards it). No app code
   changed. 43 changed test modules run: only test_motion_start fails (above). bench_export.py not run (no sample
