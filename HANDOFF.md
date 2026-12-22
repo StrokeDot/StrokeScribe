@@ -17,7 +17,7 @@ One living file. `handoffs/` is the archive (001–025, FEEDBACK files): open on
 - Faster pre-render and export without losing quality; kept renders must survive closing the app.
 
 ## Current state
-- NOT PUSHED: 4639975, c38c9c6, d18cb83, f625662, ed91746 (exp73), e578576, 35b1b9a, 19a690c, 7edb72a, 660e7df, 5ff7709, 42539fb + this file
+- NOT PUSHED: 4639975, c38c9c6, d18cb83, f625662, ed91746 (exp73), e578576, 35b1b9a, 19a690c, 7edb72a, 660e7df, 5ff7709, 42539fb, 1244923, 07d492b + this file
   (branch proto/1.0.1-exp74). exp72 (e00b496) is pushed, not merged into the dev branch.
 - Live in this folder. Rollback: slide and VRAM `git revert 42539fb`; the whole new window: revert 42539fb, 660e7df, then 19a690c; of all exp74: `git switch proto/1.0.1-exp73`.
 - Uncommitted, not from this session: AGENTS.md, CLAUDE.md (rules sync), "Mario Portrait 3.png" (never commit).
@@ -35,10 +35,10 @@ One living file. `handoffs/` is the archive (001–025, FEEDBACK files): open on
 1. Shipping, only on OK: version bump, README section, and these modules in both workflow test chains (2 places each):
    test_engine_move, test_local_update, test_hand_out_of_camera, test_rest_hand_moves, test_hand_ways_same,
    test_save_blocked, test_hand_camera_move, test_hand_scope, test_pencil_see_through, test_picker_speed,
-   test_finish_sweep, test_paint_layers, test_match_camera, test_separate_export (check each first).
+   test_finish_sweep, test_paint_layers, test_match_camera, test_separate_export, test_temp_folders (check each first).
 2. Tests failing before exp74's last change too: test_part_c test_hand_tab_and_letter_detail (expects no 'rest' hand
    picture); test_ui_control_regression (font_select hidden, 009); tearDown "locked strokescribe.log" in the first
-   main-window test of a process (test_ai, test_generator_polish, test_project_lifecycle, test_setup).
+   main-window test of a process (test_ai, test_generator_polish, test_project_lifecycle, test_setup); test_motion_start passes, then crashes as the process ends (8 of 8 runs, also before 2026-12-23).
 3. `install_engine` does not repair a venv whose base Python moved (003).
 4. Delete and Ctrl+C act on the first selected element only (017).
 5. Kept frames are wiped by an app update and need a saved project (024).
@@ -66,6 +66,11 @@ One living file. `handoffs/` is the archive (001–025, FEEDBACK files): open on
   ai_workflows.py (recipes), ai_engine.py (engine).
 
 ## Last sessions
+- 2026-12-23 II: tests and tools/bench_* left frame folders in %TEMP% (9 GB on 22 Dec). Tests now use
+  `temp_folder()` from tools/temp_folders.py, never `tempfile.mkdtemp()` (test_temp_folders guards it). No app code
+  changed. 43 changed test modules run: only test_motion_start fails (above). bench_export.py not run (no sample
+  project). Still left per test run: a tiny `strokescribe-test-config-*` folder (preflight.py). Security: deletes only
+  folders it made itself. No open item closed. Lesson added.
 - 2026-12-22 II, exp74 (4): panel slides again, VRAM meter. Security: nvml.dll loaded only from System32, read only.
   Lesson: list the old window's animations before replacing it. No open item closed.
 - 2026-12-22 II, exp74 (3): hello page removed, picture place, modes explained, loading animation. Security: nothing
