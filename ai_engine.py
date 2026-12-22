@@ -972,7 +972,7 @@ class Engine:
                     if status.get('status_str')=='error':
                         messages=[m for m in status.get('messages',[]) if m and m[0]=='execution_error']
                         detail=messages[0][1].get('exception_message','') if messages else ''
-                        raise RuntimeError('The AI engine failed: '+(detail or 'see the engine log')[:600])
+                        raise RuntimeError(friendly_error(detail))
                     for output in entry.get('outputs',{}).values():
                         for image in output.get('images',[])+output.get('audio',[]):
                             result=self.paths.output/image.get('subfolder','')/image['filename']
@@ -987,6 +987,15 @@ class Engine:
         finally:
             if stream is not None:stream.close()
             self.flush_diagnostics(.1)
+
+
+def friendly_error(detail):
+    """HENRY II (OpenLab): the engine's own words, except the common out-of-memory one."""
+    low = (detail or '').lower()
+    if 'out of memory' in low or 'allocation on device' in low:
+        return ('The graphics card ran out of memory. Try a smaller size or fewer pictures, '
+                'or close other programs that use the card.')
+    return 'The AI engine failed: ' + (detail or 'see the engine log')[:600]
 
 
 def new_seed():

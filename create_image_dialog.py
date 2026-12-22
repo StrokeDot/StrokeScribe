@@ -4,7 +4,9 @@ Three jobs:
   * Line art for my image: the AI redraws your image as clean black line art;
     StrokeScribe traces those lines and paints your original colours.
   * Create an image from text.
-  * Edit an image with an instruction.
+  * Remix an image: redraw it by a chosen amount.
+  * Edit an image with an instruction (up to three pictures; "Keep editing" chains results).
+Pictures come in by button, paste or drop (HENRY II, after OpenLab).
 
 Models run on this PC through the AI engine (ComfyUI), installed on request.
 The version of each model is chosen for this PC's graphics card and memory.
@@ -25,19 +27,28 @@ from PySide6.QtWidgets import (
 import ai_engine
 import ai_models
 import model_updates_live
-from ai_workflows import LINE_ART_PROMPT, SIZES, SOUND_PROMPTS, build
+from ai_workflows import LINE_ART_PROMPT, MAX_IMAGES, SIZES, SOUND_PROMPTS, build, input_name
 
 # exp.7 (the user): no "Create a sound" (the user makes the sounds another way)
+# HENRY II (OpenLab): Remix redraws a picture by a chosen amount.
 TASKS = (('lineart', 'Line art for my image'), ('generate', 'Create from text'),
-         ('edit', 'Edit an image'))
+         ('remix', 'Remix an image'), ('edit', 'Edit an image'))
 GENERATE_PROMPT = ('A friendly cartoon coffee cup with steam, bold clean shapes, '
                    'flat colours, white background')
 EDIT_PROMPT = 'Make the background plain white.'
+REMIX_PROMPT = 'The same picture as a clean flat-colour illustration.'
+IMAGE_TYPES = ('.png', '.jpg', '.jpeg', '.webp', '.bmp')
+
+
+def images_allowed(task):
+    """How many pictures a tab takes: an edit up to three, line art and remix one."""
+    return MAX_IMAGES if task == 'edit' else 0 if task in ('generate', 'sound') else 1
 
 
 def suggested_prompt(task, sound_for='Pencil'):
     """The ready-made prompt of each tab (the Suggested prompt button brings it back)."""
     return {'lineart': LINE_ART_PROMPT, 'edit': EDIT_PROMPT, 'generate': GENERATE_PROMPT,
+            'remix': REMIX_PROMPT,
             'sound': SOUND_PROMPTS.get(sound_for, next(iter(SOUND_PROMPTS.values())))}.get(task, GENERATE_PROMPT)
 
 
@@ -183,11 +194,14 @@ class AIWorker(QThread):
             stage(-1,'Starting the local AI engine…')
             engine.start(cancelled=self.cancelled)
             self.log.emit('AI engine ready; launcher PID '+str(engine.proc.pid)+' (Windows may list the child process separately).')
-            if image_path:
-                stage(-1,'Preparing input image…')
-                name=engine.put_input(image_path)
+            paths=[p for p in (image_path if isinstance(image_path,(list,tuple)) else [image_path]) if p]
+            if paths:
+                stage(-1,'Preparing input image…' if len(paths)==1 else 'Preparing input images…')
+                # HENRY II (OpenLab's edit): each picture is copied once and put where its stand-in is.
+                names={input_name(i):engine.put_input(p) for i,p in enumerate(paths)}
                 for node in workflow.values():
-                    if node['class_type']=='LoadImage':node['inputs']['image']=name
+                    if node['class_type']=='LoadImage':
+                        node['inputs']['image']=names.get(node['inputs']['image'],names[input_name(0)])
             if self.cancelled():raise ai_engine.Cancelled('Generation cancelled.')
             stage(-1,'Loading model / preparing generation…')
             engine.percent=None
@@ -286,6 +300,111 @@ class ResultPreview(QLabel):
         self.resized.emit()
 
 
+def image_files(mime):
+    """HENRY II (OpenLab's paste/drop): picture files, or a pasted picture, in clipboard or drop
+    data. A pasted picture is written to a temporary PNG first. [] when it holds none."""
+    files = [u.toLocalFile() for u in mime.urls() if u.isLocalFile()] if mime.hasUrls() else []
+    files = [f for f in files if Path(f).suffix.lower() in IMAGE_TYPES and Path(f).is_file()]
+    if files or not mime.hasImage():
+        return files
+    from PySide6.QtGui import QImage
+    import tempfile
+    image = QImage(mime.imageData())
+    if image.isNull():
+        return []
+    folder = Path(tempfile.gettempdir()) / 'StrokeScribe pasted'
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f'pasted {time.strftime("%Y-%m-%d %H.%M.%S")} {int(time.monotonic() * 1000) % 1000:03d}.png'
+    return [str(target)] if image.save(str(target), 'PNG') else []
+
+
+class PromptEdit(QPlainTextEdit):
+    """The prompt box: pasting or dropping a picture adds it to the pictures instead of text."""
+    images_added = Signal(list)
+
+    def canInsertFromMimeData(self, source):
+        return source.hasImage() or super().canInsertFromMimeData(source)
+
+    def insertFromMimeData(self, source):
+        files = image_files(source) if (source.hasImage() or source.hasUrls()) else []
+        if files:
+            self.images_added.emit(files)
+        else:
+            super().insertFromMimeData(source)
+
+
+class InputImages(QWidget):
+    """The pictures an edit starts from: small pictures with a × each, and Add image…"""
+    changed = Signal()
+    add_requested = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.paths = []
+        self.limit = 1
+        row = QHBoxLayout(self); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(6)
+        self.thumbs = QHBoxLayout(); self.thumbs.setSpacing(6)
+        row.addLayout(self.thumbs)
+        self.add_button = QPushButton('+ Add image…')
+        self.add_button.setToolTip('Choose a picture. You can also paste one (Ctrl+V) or drop it on this window.')
+        self.add_button.clicked.connect(self.add_requested.emit)
+        row.addWidget(self.add_button)
+        self.note = QLabel(); self.note.setObjectName('note'); self.note.setWordWrap(True)
+        row.addWidget(self.note, 1)
+        self.refresh()
+
+    def set_limit(self, limit):
+        self.limit = max(1, int(limit))
+        if len(self.paths) > self.limit:
+            self.paths = self.paths[-self.limit:]
+        self.refresh()
+
+    def set_paths(self, paths):
+        self.paths = [str(p) for p in paths if p][-self.limit:]
+        self.refresh(); self.changed.emit()
+
+    def add(self, paths):
+        if self.limit == 1:
+            self.set_paths(list(paths)[-1:])
+        else:
+            self.set_paths(self.paths + [p for p in paths if p not in self.paths])
+
+    def remove(self, path):
+        self.set_paths([p for p in self.paths if p != path])
+
+    def refresh(self):
+        while self.thumbs.count():
+            item = self.thumbs.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        for path in self.paths:
+            box = QFrame(); box.setFixedSize(64, 64); box.setToolTip(Path(path).name)
+            box.setObjectName('monitorWell')
+            picture = QLabel(box); picture.setGeometry(2, 2, 60, 60)
+            picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            pix = QPixmap(path)
+            if not pix.isNull():
+                picture.setPixmap(pix.scaled(60, 60, Qt.AspectRatioMode.KeepAspectRatio,
+                                             Qt.TransformationMode.SmoothTransformation))
+            else:
+                picture.setText('?')
+            close = QPushButton('×', box); close.setGeometry(44, 2, 18, 18)
+            close.setToolTip('Remove this picture'); close.setStyleSheet('padding:0; font-weight:700;')
+            close.clicked.connect(lambda checked=False, p=path: self.remove(p))
+            self.thumbs.addWidget(box)
+        many = self.limit > 1
+        self.add_button.setText('Change image…' if self.paths and not many else '+ Add image…')
+        self.add_button.setEnabled(not many or len(self.paths) < self.limit)
+        if not self.paths:
+            self.note.setText('No image yet. Choose one, paste it (Ctrl+V) or drop it here.')
+        elif many:
+            self.note.setText(f'{len(self.paths)} of {self.limit}. Say in the prompt what to take from '
+                              'each, e.g. "the cup from picture 2".' if len(self.paths) > 1 else
+                              f'Up to {self.limit} pictures (e.g. a person and a jacket to put on them).')
+        else:
+            self.note.setText('')
+
+
 class CreateImageDialog(QDialog):
     """use_result(kind, path, original) is called with kind 'lineart' or 'image'."""
 
@@ -300,7 +419,8 @@ class CreateImageDialog(QDialog):
         self.paths = ai_engine.Paths(self.settings['root'])
         self.engine = engine or ai_engine.Engine(self.paths)
         self.hw = hardware or ai_models.detect_hardware()
-        self.image_path = current_image
+        self._first_image = current_image
+        self.history = []                  # HENRY II: [(path, kept_path, task, prompt)] made in this window
         self.result_path = None; self.kept_path = None
         self.worker = None
         self._dialog_exiting = False
@@ -416,16 +536,24 @@ class CreateImageDialog(QDialog):
 
         self.image_title = QLabel('Image')
         form.addWidget(self.image_title, row, 0)
-        image_row = QHBoxLayout()
-        self.image_label = QLabel(); self.image_label.setObjectName('note'); self.image_label.setWordWrap(True)
-        image_row.addWidget(self.image_label, 1)
-        choose = QPushButton('Choose…'); choose.clicked.connect(self.choose_image)
-        image_row.addWidget(choose)
-        self.image_widgets = (self.image_title, self.image_label, choose)
-        form.addLayout(image_row, row, 1); row += 1
+        # HENRY II (OpenLab's edit): the pictures themselves, added by button, paste or drop.
+        self.inputs = InputImages()
+        self.inputs.add_requested.connect(self.choose_image)
+        self.inputs.set_paths([self._first_image] if self._first_image else [])
+        self.inputs.changed.connect(self.refresh)
+        self.image_widgets = (self.image_title, self.inputs)
+        form.addWidget(self.inputs, row, 1); row += 1
         form.addWidget(QLabel('Prompt'), row, 0, Qt.AlignmentFlag.AlignTop)
-        self.prompt = QPlainTextEdit(); self.prompt.setMinimumHeight(96)
+        self.prompt = PromptEdit(); self.prompt.setMinimumHeight(96)
+        self.prompt.images_added.connect(self.add_images)
         form.addWidget(self.prompt, row, 1); row += 1
+        self.strength_label = QLabel('Change')
+        form.addWidget(self.strength_label, row, 0)
+        self.strength = QSpinBox(); self.strength.setRange(10, 100); self.strength.setSingleStep(5)
+        self.strength.setValue(60); self.strength.setSuffix(' %')
+        self.strength.setToolTip('How much of the picture is drawn again: low keeps almost everything, '
+                                 '100 % only keeps the idea.')
+        form.addWidget(self.strength, row, 1); row += 1
         prompt_row = QHBoxLayout(); prompt_row.addStretch(1)
         self.suggested_button = QPushButton('↺ Suggested prompt'); self.suggested_button.setObjectName('subtle')
         self.suggested_button.setToolTip('Put back the ready-made prompt for this tab (try your own words, '
@@ -480,8 +608,23 @@ class CreateImageDialog(QDialog):
         self.folder_button = QPushButton('Show in folder'); self.folder_button.setObjectName('subtle')
         self.folder_button.setToolTip('Every picture you create is kept in your Library → Images.')
         self.folder_button.clicked.connect(self.show_in_folder)
-        actions.addWidget(self.use_button, 1); actions.addWidget(self.save_button); actions.addWidget(self.folder_button)
+        # HENRY II (OpenLab's "Keep editing"): the result becomes the picture of the next edit.
+        self.keep_editing_button = QPushButton('Keep editing')
+        self.keep_editing_button.setToolTip('Edit this result further: it becomes the picture of the next edit.')
+        self.keep_editing_button.clicked.connect(self.keep_editing)
+        actions.addWidget(self.use_button, 1); actions.addWidget(self.keep_editing_button)
+        actions.addWidget(self.save_button); actions.addWidget(self.folder_button)
         right.addLayout(actions)
+        # HENRY II: every picture made in this window, newest first; click one to see it again.
+        self.history_scroll = QScrollArea(); self.history_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.history_scroll.setWidgetResizable(True); self.history_scroll.setFixedHeight(70)
+        self.history_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.history_scroll.setToolTip('Pictures made in this window. Click one to see it, use it or keep editing it.')
+        strip = QWidget(); self.history_row = QHBoxLayout(strip)
+        self.history_row.setContentsMargins(0, 0, 0, 0); self.history_row.setSpacing(6)
+        self.history_row.addStretch(1)
+        self.history_scroll.setWidget(strip); self.history_scroll.hide()
+        right.addWidget(self.history_scroll)
         self.player = None
 
         bottom = QHBoxLayout()
@@ -539,6 +682,7 @@ class CreateImageDialog(QDialog):
         self.drawer_motion.valueChanged.connect(lambda value:self.updates_panel.setFixedWidth(round(value)))
         self.drawer_motion.finished.connect(self._finish_drawer_motion)
         self.task = None
+        self.setAcceptDrops(True)
         self.set_task(task or ('lineart' if current_image else 'generate'))
 
     def open_updates(self):
@@ -794,15 +938,97 @@ class CreateImageDialog(QDialog):
 
     # ------------------------------------------------------------ state
     def models_for_task(self):
-        need = self.task if self.task in ('generate', 'sound') else 'edit'
+        need = 'generate' if self.task == 'remix' else self.task if self.task in ('generate', 'sound') else 'edit'
         return [m for m in ai_models.MODELS if need in m.tasks]
+
+    # ------------------------------------------------------------ pictures in (HENRY II, OpenLab)
+    @property
+    def image_path(self):
+        """The first picture of this tab (line art traces over it; older callers use this)."""
+        inputs = getattr(self, 'inputs', None)
+        if inputs is None:
+            return getattr(self, '_first_image', None)
+        return inputs.paths[0] if inputs.paths else None
+
+    @image_path.setter
+    def image_path(self, value):
+        if getattr(self, 'inputs', None) is None:
+            self._first_image = value
+        else:
+            self.inputs.set_paths([value] if value else [])
+
+    def add_images(self, files):
+        """Pictures from the button, paste or drop. On Create from text they start an edit."""
+        files = [str(f) for f in files if f]
+        if not files:
+            return
+        if not images_allowed(self.task):
+            self.set_task('edit')
+        self.inputs.add(files)
+        self.prompt.setFocus()
+
+    def keep_editing(self):
+        path = self.kept_path or self.result_path
+        if not path or self.task == 'sound' or self._workers_busy():
+            return
+        self.set_task('edit')
+        self.inputs.set_paths([str(path)])
+        self.prompt.clear(); self.prompt.setFocus()
+        self.status.setText('Your result is the picture to edit now. Say what to change, then Generate.')
+
+    def remember_result(self, path, kept, task, prompt):
+        self.history.insert(0, (str(path), kept and str(kept), task, prompt))
+        del self.history[24:]
+        while self.history_row.count() > 1:
+            item = self.history_row.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        from PySide6.QtGui import QIcon
+        from PySide6.QtCore import QSize
+        for i, (picture, kept_copy, made_by, words) in enumerate(self.history):
+            button = QPushButton(); button.setFixedSize(64, 64); button.setIconSize(QSize(58, 58))
+            pix = QPixmap(picture)
+            if not pix.isNull():
+                button.setIcon(QIcon(pix.scaled(58, 58, Qt.AspectRatioMode.KeepAspectRatio,
+                                                Qt.TransformationMode.SmoothTransformation)))
+            button.setToolTip(f'{dict(TASKS).get(made_by, made_by)}: {words[:120]}')
+            button.clicked.connect(lambda checked=False, n=i: self.show_history(n))
+            self.history_row.insertWidget(i, button)
+        self.history_scroll.setVisible(bool(self.history))
+
+    def show_history(self, n):
+        if n >= len(self.history) or self.task == 'sound' or self.running_task == self.task:
+            return
+        self.result_path, self.kept_path = self.history[n][0], self.history[n][1]
+        self.show_result(animate=False)
+        self.refresh()
+
+    def dragEnterEvent(self, event):
+        if image_files(event.mimeData()) if event.mimeData().hasUrls() else event.mimeData().hasImage():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        self.add_images(image_files(event.mimeData()))
+        event.acceptProposedAction()
+
+    def keyPressEvent(self, event):
+        from PySide6.QtGui import QKeySequence
+        if event.matches(QKeySequence.StandardKey.Paste):
+            from PySide6.QtWidgets import QApplication
+            files = image_files(QApplication.clipboard().mimeData())
+            if files:
+                self.add_images(files)
+                return
+        super().keyPressEvent(event)
 
     def set_task(self, key):
         if key not in dict(TASKS):          # (exp.7: no sound task any more)
             key = 'generate'
         if self.task is not None:
             self.memory[self.task] = dict(self.memory.get(self.task, {}), prompt=self.prompt.toPlainText(),
-                                          result_path=self.result_path, kept_path=self.kept_path)
+                                          result_path=self.result_path, kept_path=self.kept_path,
+                                          images=list(self.inputs.paths))
+        carried = list(self.inputs.paths[:1])      # a tab not opened yet starts on the same picture
         self.task = key
         for k, button in self.task_buttons.items():
             button.setChecked(k == key)
@@ -818,6 +1044,12 @@ class CreateImageDialog(QDialog):
         self.prompt.setPlainText(saved.get('prompt') or suggested_prompt(key, self.sound_for.currentText()))
         for w in self.image_widgets:
             w.setVisible(key not in ('generate', 'sound'))
+        if images_allowed(key):
+            self.inputs.blockSignals(True)
+            self.inputs.set_limit(images_allowed(key))
+            self.inputs.set_paths(saved['images'] if 'images' in saved else carried)
+            self.inputs.blockSignals(False)
+        self.strength.setVisible(key == 'remix'); self.strength_label.setVisible(key == 'remix')
         self.size_box.setVisible(key == 'generate'); self.size_label.setVisible(key == 'generate')
         for w in self.sound_widgets:
             w.setVisible(key == 'sound')
@@ -907,7 +1139,8 @@ class CreateImageDialog(QDialog):
         self.download_button.setToolTip(f'{model.name} — {variant.label}: model, text encoder and '
                                         'helper files. Downloads continue where they stopped.')
         self.download_button.setEnabled(license_ok and not busy)
-        self.image_label.setText(Path(self.image_path).name if self.image_path else 'No image chosen')
+        self.keep_editing_button.setVisible(self.task != 'sound')
+        self.keep_editing_button.setEnabled(self.result_path is not None and not busy)
         need_image = self.task not in ('generate', 'sound')
         self.use_button.setText(self.use_text())
         self.play_button.setEnabled(self.result_path is not None and not busy)
@@ -1011,11 +1244,13 @@ class CreateImageDialog(QDialog):
                 'deleted (perhaps open in another program). You can delete the old folder by hand.')
 
     def choose_image(self):
-        name, _ = QFileDialog.getOpenFileName(self, 'Choose an image', '',
-                                              'Images (*.png *.jpg *.jpeg *.webp *.bmp)')
-        if name:
-            self.image_path = name
-            self.refresh()
+        kinds = 'Images (*.png *.jpg *.jpeg *.webp *.bmp)'
+        if images_allowed(self.task) > 1:
+            names, _ = QFileDialog.getOpenFileNames(self, 'Choose images', '', kinds)
+        else:
+            name, _ = QFileDialog.getOpenFileName(self, 'Choose an image', '', kinds)
+            names = [name] if name else []
+        self.add_images(names)
 
     def resource_limits_changed(self,settings):
         from ai_resources import limits
@@ -1103,12 +1338,16 @@ class CreateImageDialog(QDialog):
         if self.new_seed.isChecked():
             self.seed.setValue(ai_engine.new_seed() % (2**31 - 1))
         width, height = SIZES[self.size_box.currentText()]
-        image = self.image_path if self.task != 'generate' else None
-        if self.task == 'sound':
-            image = None
-        workflow = build(model, variant, self.prompt.toPlainText().strip(), self.seed.value(),
-                         image_name='input.png' if image else None, width=width, height=height,
-                         ram_gb=self.hw.ram_gb, seconds=self.sound_seconds.value())
+        images = list(self.inputs.paths[:images_allowed(self.task)])
+        image = images[0] if images else None
+        try:
+            workflow = build(model, variant, self.prompt.toPlainText().strip(), self.seed.value(),
+                             images=[input_name(i) for i in range(len(images))], width=width,
+                             height=height, ram_gb=self.hw.ram_gb, seconds=self.sound_seconds.value(),
+                             remix=self.strength.value() / 100 if self.task == 'remix' else None)
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return
         self.resources.clear_warning()
         self.result_path = None; self.kept_path = None
         self.running_task = self.task
@@ -1116,7 +1355,7 @@ class CreateImageDialog(QDialog):
                                       prompt=self.prompt.toPlainText(), source=image)
         self.work.update(percent=-1, text='Starting…', started=time.monotonic())
         self.reveal_timer.stop(); self.work_timer.start(); self.paint_working()
-        self._start(AIWorker('generate', engine=self.engine, workflow=workflow, image_path=image,
+        self._start(AIWorker('generate', engine=self.engine, workflow=workflow, image_path=images,
                     resource_check=dict(warn=not self._resource_warning_shown,limits=self.settings.get('resource_warning',{}))),
                     self.on_result)
 
@@ -1163,6 +1402,8 @@ class CreateImageDialog(QDialog):
                 kept = keep_in_library(path, task, self.memory.get(task, {}).get('prompt', ''),
                                        self.memory.get(task,{}).get('source') if task=='lineart' else None)
             self.memory[task] = dict(self.memory.get(task, {}), result_path=path, kept_path=kept)
+            if task != 'sound':
+                self.remember_result(path, kept, task, self.memory.get(task, {}).get('prompt', ''))
             name = dict(TASKS).get(task, task)
             self.progress.setRange(0, 100); self.progress.setValue(100)
             self.refresh()
@@ -1191,8 +1432,9 @@ class CreateImageDialog(QDialog):
         kept = ' Kept in your Library → Images.' if self.kept_path else ''
         self.status.setText('Done.' + kept + ' ' + ('Click “Draw it in StrokeScribe” to trace these lines and paint '
                                                    'your original colours.' if self.task == 'lineart' else
-                                                   'Use it as an image source.'))
+                                                   'Use it as an image source, or Keep editing it.'))
         self.memory[self.task] = dict(self.memory.get(self.task, {}), result_path=path, kept_path=self.kept_path)
+        self.remember_result(path, self.kept_path, self.task, self.prompt.toPlainText())
         self.show_result(animate=True)
         self.refresh()
 
@@ -1370,7 +1612,7 @@ class CreateImageDialog(QDialog):
         super().closeEvent(event)
 
 
-KIND_NAMES = {'generate': 'AI picture', 'edit': 'AI edit', 'lineart': 'AI line art'}
+KIND_NAMES = {'generate': 'AI picture', 'edit': 'AI edit', 'lineart': 'AI line art', 'remix': 'AI remix'}
 
 
 def picture_name(task, prompt, when=None):

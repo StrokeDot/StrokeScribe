@@ -76,6 +76,29 @@ class ModelChoiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build(ai_models.QWEN_EDIT, ai_models.QWEN_EDIT.variants[0], 'x', 1)
 
+    def test_edit_takes_three_pictures_and_remix_redraws_one(self):
+        # HENRY II (OpenLab's edit): one LoadImage per picture, every link points at a node.
+        def links_ok(g):
+            for node in g.values():
+                for value in node['inputs'].values():
+                    if isinstance(value, list) and len(value) == 2 and isinstance(value[0], str):
+                        self.assertIn(value[0], g)
+        names = ['input.png', 'input2.png', 'input3.png', 'input4.png']
+        for model in ai_models.MODELS:
+            g = build(model, model.variants[0], 'x', 1, images=names, ram_gb=64)
+            links_ok(g)
+            loads = sorted(n['inputs']['image'] for n in g.values() if n['class_type'] == 'LoadImage')
+            self.assertEqual(loads, names[:3])                  # the fourth is left out
+        g = build(ai_models.FLUX2_KLEIN, ai_models.FLUX2_KLEIN.variants[0], 'x', 1,
+                  images=['input.png'], remix=.4, ram_gb=64)
+        links_ok(g)
+        self.assertEqual(g['28']['inputs']['denoise'], .4)
+        self.assertEqual(g['25']['inputs']['latent_image'], ['13', 0])
+        self.assertNotIn('ReferenceLatent', {n['class_type'] for n in g.values()})
+        with self.assertRaises(ValueError):
+            build(ai_models.QWEN_EDIT, ai_models.QWEN_EDIT.variants[0], 'x', 1, images=['a'], remix=.5)
+        self.assertIn('ran out of memory', ai_engine.friendly_error('CUDA out of memory. Tried'))
+
     def test_settings_and_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             os.environ['STROKESCRIBE_CONFIG_DIR'] = tmp
@@ -326,6 +349,36 @@ class CreateImageWindowTests(unittest.TestCase):
         self.assertTrue(Path(kept).name.startswith('AI picture - a lighthouse at night - '))
         names = [i.name for i in library.Library().items('images')]
         self.assertTrue(any(n.startswith('AI picture') for n in names))
+
+    def test_results_flow_into_the_next_edit(self):
+        # HENRY II (OpenLab): a picture added on Create starts an edit; Keep editing chains results.
+        from create_image_dialog import CreateImageDialog
+        a, b = Path(self.tmp.name) / 'a.png', Path(self.tmp.name) / 'b.png'
+        drawing_pair()[0].save(a); drawing_pair()[1].save(b)
+        dialog = CreateImageDialog(None, None, lambda *x: None, hardware=pc(16, 32))
+        try:
+            self.assertEqual(dialog.task, 'generate')
+            dialog.add_images([str(a)])
+            self.assertEqual(dialog.task, 'edit')
+            dialog.add_images([str(b), str(a)])                 # the same picture is not added twice
+            self.assertEqual(dialog.inputs.paths, [str(a), str(b)])
+            self.assertEqual(dialog.image_path, str(a))
+            dialog.set_task('lineart')                          # line art takes one picture
+            self.assertEqual(dialog.inputs.paths, [str(a)])
+            dialog.set_task('edit')                             # each tab keeps its own pictures
+            self.assertEqual(dialog.inputs.paths, [str(a), str(b)])
+            dialog.on_result(str(b))
+            self.assertTrue(dialog.keep_editing_button.isEnabled())
+            self.assertEqual(len(dialog.history), 1)
+            dialog.keep_editing()
+            self.assertEqual(dialog.task, 'edit')
+            self.assertEqual(dialog.inputs.paths, [str(dialog.history[0][1] or b)])
+            self.assertEqual(dialog.prompt.toPlainText(), '')
+            dialog.set_task('remix')
+            self.assertTrue(dialog.strength.isVisibleTo(dialog))
+            self.assertFalse(any('Qwen' in dialog.model_box.itemText(i) for i in range(dialog.model_box.count())))
+        finally:
+            dialog.close()
 
     def test_window_guides_through_setup(self):
         from create_image_dialog import CreateImageDialog
