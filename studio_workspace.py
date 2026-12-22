@@ -582,7 +582,12 @@ class StageTimeline(QFrame):
                 p.setPen(QPen(QColor(c['accent']),2.5)); p.setBrush(Qt.BrushStyle.NoBrush)   # exp.209: chosen
                 p.drawRoundedRect(r.adjusted(-1,-1,1,1),5,5)
             if r.width()>40:
-                p.setPen(ink); p.setFont(small)
+                p.setFont(small)
+                if colour is None:                     # HENRY II 2026-12-22: a backing so the words read on the checker
+                    tw=min(p.fontMetrics().horizontalAdvance(text)+10,r.width()-8)
+                    p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(242,242,245,225))
+                    p.drawRoundedRect(QRectF(r.left()+2,r.top()+2,tw,r.height()-4),4,4)
+                p.setPen(ink)
                 p.drawText(r.adjusted(7,0,-5,0),Qt.AlignmentFlag.AlignVCenter|Qt.AlignmentFlag.AlignLeft,text)
             if i:                                      # the cut at its start: drag it
                 p.setPen(QPen(QColor(c['accent']),2)); p.drawLine(QPointF(x0,row.top()+1),QPointF(x0,row.bottom()-1))
@@ -4714,6 +4719,10 @@ def build_workspace(w, Canvas, BRAND_ICON):
                                'camera moves. Board: all elements from above — move and resize their frames.')
     w.preview_scope.currentIndexChanged.connect(lambda index: w.preview_scope_changed())
     trans.addRow('Preview',w.preview_scope)
+    # HENRY II 2026-12-22: the word sits level with its dropdown (it sat higher)
+    preview_label=trans.labelForField(w.preview_scope)
+    preview_label.setAlignment(Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter)
+    preview_label.setMinimumHeight(w.preview_scope.sizeHint().height())
     # exp.128 (the user): the move to the next element is on the timeline's Fixed camera row
     # (click it to change it, or add a Fixed camera); not here any more.
     for field in (w.scene_transition,w.scene_transition_time):
@@ -4795,6 +4804,7 @@ def build_workspace(w, Canvas, BRAND_ICON):
     w.status.setWordWrap(True)
     footer.addWidget(w.status,1)
     w.progress=QProgressBar();w.progress.setFixedWidth(180);w.progress.setValue(0)
+    w.progress.setObjectName('footerProgress')   # HENRY II 2026-12-22: no empty grey bar while idle
     w.progress.setTextVisible(False);w.progress.setFixedHeight(8)
     footer.addWidget(w.progress)
     outer.addLayout(footer)

@@ -231,6 +231,7 @@ QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0px; 
 QProgressBar {{ border: 0px; border-radius: 5px; background: {c['input']};
     color: {c['text']}; text-align: center; height: 14px; font-size: 10px; }}
 QProgressBar::chunk {{ background: {c['accent']}; border-radius: 5px; }}
+QProgressBar#footerProgress {{ background: transparent; }}
 QSplitter::handle {{ background: {c['window']}; }}
 QSplitter::handle:horizontal {{ width: 6px; }}
 QSplitter::handle:vertical {{ height: 6px; }}
