@@ -62,6 +62,43 @@ class SmoothGeneratorTests(unittest.TestCase):
         self.assertFalse(d.updates_panel.isVisible())
         self.assertFalse(d.check_updates_button.isChecked())
 
+    def test_engine_and_models_slides_both_ways(self):
+        d=self.dialog
+        d.resize(1500,900);d.show();APP.processEvents()
+        motion=d.settings_motion
+        d.settings_button.click()
+        self.assertEqual(motion.state(),QAbstractAnimation.State.Running)
+        motion.setCurrentTime(100);partial=d.settings_box.width()
+        self.assertTrue(0<partial<360,partial)
+        self.assertEqual(d.settings_panel.width(),360,'The content slides, it is not squeezed')
+        d.settings_button.click()
+        self.assertEqual(d.settings_box.width(),partial,'Closing goes on from where it is')
+        self.assertTrue(d.settings_panel.isVisible(),'Closing slides too')
+        motion.setCurrentTime(motion.duration())
+        self.assertFalse(d.settings_panel.isVisible());self.assertEqual(d.panel_gap.width(),0)
+        d.settings_button.click();motion.setCurrentTime(motion.duration())
+        self.assertEqual(d.settings_box.width(),360)
+        d.reject()                                     # Esc closes the panel first, not the window
+        motion.setCurrentTime(motion.duration())
+        self.assertTrue(d.isVisible());self.assertFalse(d.settings_panel.isVisible())
+
+    def test_graphics_memory_is_measured_while_a_picture_is_made(self):
+        d=self.dialog
+        d.show();APP.processEvents()
+        turn=d._add_turn(dict(task='generate',model='flux2_klein_4b',variant='bf16',prompt='x',images=[],
+                              size='Wide 16:9',strength=60,seed=1))
+        turn.start();d.running_turn=turn
+        for used in (5.,11.3,7.):
+            with patch('ai_resources.gpu_used_gb',return_value=(used,16.)):d.measure_vram()
+        self.assertIn('7.0 of 16 GB',turn.picture.note)
+        image=Path(self.tmp.name)/'vram.png'
+        pix=QPixmap(60,40);pix.fill(QColor('#7954dc'));pix.save(str(image))
+        with patch('create_image_dialog.keep_in_library',return_value=None):d.on_result(str(image))
+        self.assertIn('11.3 GB peak VRAM',turn.meta.text())
+        d.show_settings(True)
+        with patch('ai_resources.gpu_used_gb',return_value=None):d.measure_vram()    # no NVIDIA card
+        self.assertFalse(d.vram_meter.isVisible())
+
     def test_close_waits_for_slow_ai_worker_cancellation(self):
         # A slow inference/download thread must outlive neither its dialog nor
         # its Qt children. Do not block the UI with a three-second wait.

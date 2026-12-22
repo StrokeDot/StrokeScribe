@@ -190,6 +190,53 @@ class Segments(QWidget):
         p.setBrush(QColor(c['border_strong'])); p.drawRoundedRect(QRectF(3 + self.at * self.step, 3, self.step, 28), 14, 14)
 
 
+class SlideBox(QWidget):
+    """Shows a panel of a fixed width from its left edge, so the panel slides and never re-wraps."""
+
+    def __init__(self, panel, width):
+        super().__init__()
+        self.panel, self.full = panel, width
+        panel.setParent(self); self.setFixedWidth(0)
+
+    def resizeEvent(self, event):
+        self.panel.setGeometry(0, 0, self.full, self.height())
+
+
+class VramMeter(QWidget):
+    """How full the graphics card's memory is, live."""
+
+    def __init__(self):
+        super().__init__()
+        self.used = self.total = self.bar = 0.
+        self.setFixedHeight(44)
+        self.setToolTip('Graphics memory (VRAM) in use now, by all programs on this PC.')
+        self.motion = QVariantAnimation(self); self.motion.setDuration(240)
+        self.motion.setEasingCurve(QEasingCurve.Type.OutCubic); self.motion.valueChanged.connect(self._move)
+
+    def _move(self, value):
+        self.bar = float(value); self.update()
+
+    def set_reading(self, used, total):
+        if (round(used, 1), total) == (round(self.used, 1), self.total):
+            return
+        self.used, self.total = used, total
+        self.setAccessibleName(f'Graphics memory {used:.1f} of {total:.0f} GB used')
+        self.motion.stop(); self.motion.setStartValue(self.bar); self.motion.setEndValue(used / total)
+        self.motion.start(); self.update()
+
+    def paintEvent(self, event):
+        c = theme.colors(); p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        line = QRectF(0, 0, self.width(), 24)
+        p.setPen(QColor(c['text'])); p.drawText(line, Qt.AlignmentFlag.AlignVCenter, 'Graphics memory (VRAM)')
+        p.drawText(line, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                   f'{self.used:.1f} of {self.total:.0f} GB used' if self.total else 'measuring…')
+        track = QRectF(0, 29, self.width(), 8); p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(c['border_strong'])); p.drawRoundedRect(track, 4, 4)
+        if self.total:
+            full = QRectF(track); full.setWidth(max(8., track.width() * min(1., self.bar)))
+            p.setBrush(gradient(track)); p.drawRoundedRect(full, 4, 4)
+
+
 def shape_of(path):
     """Width and height of a picture, as you see it (a photo turned on its side counts as turned)."""
     reader = QImageReader(str(path)); size = reader.size()
@@ -229,6 +276,8 @@ class Picture(QWidget):
         self.shape = shape or QSize(1344, 768)
         self.text, self.hint, self.percent, self.started = 'Waiting for the one before it', '', -1, time.monotonic()
         self.shown, self.ring = 1., 0.
+        self.note = ''                        # beside the seconds: the graphics memory in use
+        self.scaled_for = QSize()
         self.reveal = QVariantAnimation(self); self.reveal.setDuration(700)
         self.reveal.setStartValue(0.); self.reveal.setEndValue(1.)
         self.reveal.setEasingCurve(QEasingCurve.Type.InOutCubic)
@@ -251,15 +300,19 @@ class Picture(QWidget):
         if animate and self.isVisible():
             self.shown = 0.; self.reveal.start()
 
-    def fit(self, width, height):
-        """The most room there is; every state has the picture's own shape, so nothing jumps."""
+    def fit(self, width, height, quick=False):
+        """The most room there is; every state has the picture's own shape, so nothing jumps.
+        quick: a panel is sliding, so stretch what is there and make it sharp at the end."""
         self.room = (width, height)
         size = self.shape.scaled(QSize(max(120, min(760, width)), max(200, height)),
                                  Qt.AspectRatioMode.KeepAspectRatio)
         if self.image.isNull():
             self.setFixedSize(size); self.update(); return
-        if size == self.size() and not self.scaled.isNull():
+        if quick and not self.scaled.isNull():
+            self.setFixedSize(size); return
+        if size == self.scaled_for and size == self.size():
             return
+        self.scaled_for = size
         ratio = self.devicePixelRatioF()
         self.scaled = self.image.scaled(size * ratio, Qt.AspectRatioMode.KeepAspectRatio,
                                         Qt.TransformationMode.SmoothTransformation)
@@ -324,7 +377,7 @@ class Picture(QWidget):
         turned = QRectF(-size / 2, -size / 2, size, size); p.fillPath(star(turned), gradient(turned)); p.restore()
         lines = [(self.text, c['text'], 15, True)]
         if busy:
-            lines.append((f'{int(now - self.started)} s', c['muted'], 13, False))
+            lines.append((f'{int(now - self.started)} s' + self.note, c['muted'], 13, False))
         self._lines(p, disc.bottom() + 14, lines)
 
     def _done(self, p, r, c):
@@ -332,7 +385,7 @@ class Picture(QWidget):
             p.fillRect(r, QColor(c['raised'])); p.setPen(QColor(c['muted']))
             p.drawText(r, Qt.AlignmentFlag.AlignCenter, 'This picture was moved or deleted.')
         else:
-            p.drawPixmap(0, 0, self.scaled)
+            p.drawPixmap(self.rect(), self.scaled, self.scaled.rect())
 
 
 def thumbnail(path, size):
@@ -365,7 +418,7 @@ class Turn(QWidget):
         super().__init__()
         self.request, self.state = request, 'queued'
         self.path = self.kept = None
-        self.seconds = 0.
+        self.seconds = self.peak = 0.        # peak: the most graphics memory in use meanwhile, in GB
         box = QVBoxLayout(self); box.setContentsMargins(0, 14, 0, 14); box.setSpacing(8)
         if request['images']:
             row = QHBoxLayout(); row.setSpacing(8); row.addStretch(1)
@@ -389,7 +442,8 @@ class Turn(QWidget):
         self.problem.setTextFormat(Qt.TextFormat.PlainText)
         self.problem.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         box.addWidget(self.problem)
-        self.meta = QLabel(); self.meta.setObjectName('small'); self.meta.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.meta = QLabel(); self.meta.setObjectName('small')
+        self.meta.setToolTip('Peak VRAM: the most graphics memory in use on this PC while it was made.'); self.meta.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.meta.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         box.addWidget(self.meta)
         holder = QWidget(); flow = FlowLayout(holder, 6, centred=True)
@@ -432,14 +486,16 @@ class Turn(QWidget):
         self.path, self.kept, self.state = str(path), str(kept) if kept else None, 'done'
         self.picture.finish(self.path, animate)
         took = f'{self.seconds:.1f} s   ·   ' if self.seconds else ''
+        if self.peak:
+            took += f'{self.peak:.1f} GB peak VRAM   ·   '
         self.meta.setText(f'{took}seed {self.request["seed"]}')
         self.show_state()
 
     def fail(self, message):
         self.state = 'error'; self.problem.setText(message); self.show_state()
 
-    def fit(self, width, height):
-        self.picture.fit(width, height)
+    def fit(self, width, height, quick=False):
+        self.picture.fit(width, height, quick)
         if self.bubble is not None:
             self.bubble.ensurePolished()
             words = self.bubble.text(); metrics = self.bubble.fontMetrics()

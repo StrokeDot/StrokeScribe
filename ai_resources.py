@@ -45,6 +45,35 @@ def gpu_available_gb():
         return free/1024
     except (OSError,ValueError,IndexError,subprocess.TimeoutExpired):return None
 
+_nvml=None                 # None: not tried yet, False: not there
+
+def gpu_used_gb():
+    """HENRY II: (used, total) graphics memory of the whole card now, or None.
+
+    Asked straight from the NVIDIA driver's own library: under a millisecond and no program is
+    started, so it can be read while a picture is being made."""
+    global _nvml
+    visible=os.environ.get('CUDA_VISIBLE_DEVICES','0').split(',')[0].strip()
+    if _nvml is False or not visible.isdigit():return None
+    import ctypes
+    try:
+        if _nvml is None:
+            # The driver's copy by its full path, never one that lies in some other folder.
+            name=(Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'nvml.dll' if os.name=='nt' else 'libnvidia-ml.so.1')
+            library=ctypes.CDLL(str(name))
+            if library.nvmlInit_v2():raise OSError('NVML did not start')
+            _nvml=library
+        class Memory(ctypes.Structure):
+            _fields_=[('version',ctypes.c_uint)]+[(key,ctypes.c_ulonglong) for key in ('total','reserved','free','used')]
+        # Version 2 leaves out what the driver keeps for itself, like nvidia-smi (and so OpenLab).
+        card,memory=ctypes.c_void_p(),Memory(version=ctypes.sizeof(Memory)|2<<24)
+        if _nvml.nvmlDeviceGetHandleByIndex_v2(ctypes.c_uint(int(visible)),ctypes.byref(card)):return None
+        if _nvml.nvmlDeviceGetMemoryInfo_v2(card,ctypes.byref(memory)) or not 0<memory.used<=memory.total:return None
+        return memory.used/1024**3,memory.total/1024**3
+    except (OSError,AttributeError,ValueError):
+        _nvml=False
+        return None
+
 def probe():
     return dict(ram_gb=ram_available_gb(),gpu_gb=gpu_available_gb())
 

@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 import ai_engine
 import ai_models
+import ai_resources
 import create_image_stream as stream
 import model_updates_live
 import theme
@@ -361,10 +362,12 @@ class CreateImageDialog(QDialog):
         self.fit_timer.timeout.connect(self._fit_turns)
         self.warm_timer = QTimer(self); self.warm_timer.setSingleShot(True)
         self.warm_timer.timeout.connect(self.warm_engine)
+        self.vram_timer = QTimer(self); self.vram_timer.setInterval(250)
+        self.vram_timer.timeout.connect(self.measure_vram)
 
         # The panels are siblings, never an overlay over generation controls.
         outer = QHBoxLayout(self)
-        outer.setContentsMargins(16, 12, 16, 10); outer.setSpacing(14)
+        outer.setContentsMargins(16, 12, 16, 10); outer.setSpacing(0)
         self.main_panel = QWidget()
         self.main_panel.setMinimumWidth(420)
         outer.addWidget(self.main_panel, 1)
@@ -489,6 +492,7 @@ class CreateImageDialog(QDialog):
         for b in self.main_panel.findChildren(QPushButton):
             b.setAutoDefault(False)
 
+        self.panel_gap = QWidget(); self.panel_gap.setFixedWidth(0); outer.addWidget(self.panel_gap)
         self._build_settings(outer)
         self.finished.connect(self.release_ai_memory_on_close)
 
@@ -507,7 +511,7 @@ class CreateImageDialog(QDialog):
         self.drawer_motion = QVariantAnimation(self)
         self.drawer_motion.setDuration(250)
         self.drawer_motion.setEasingCurve(QEasingCurve.Type.InOutCubic)
-        self.drawer_motion.valueChanged.connect(lambda value: self.updates_panel.setFixedWidth(round(value)))
+        self.drawer_motion.valueChanged.connect(self._slide_updates)
         self.drawer_motion.finished.connect(self._finish_drawer_motion)
         self.drop_here = QLabel('Drop the image to use it', self); self.drop_here.setObjectName('dropHere')
         self.drop_here.setAlignment(Qt.AlignmentFlag.AlignCenter); self.drop_here.hide()
@@ -527,7 +531,6 @@ class CreateImageDialog(QDialog):
     def _build_settings(self, outer):
         """The technical information, all in one panel, closed until you open it."""
         self.settings_panel = QFrame(); self.settings_panel.setObjectName('settingsPanel')
-        self.settings_panel.setFixedWidth(360)
         frame = QVBoxLayout(self.settings_panel); frame.setContentsMargins(6, 8, 2, 8)
         scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -565,6 +568,7 @@ class CreateImageDialog(QDialog):
         box.addWidget(self.seed)
         self.new_seed = QCheckBox('New seed each time'); self.new_seed.setChecked(True); box.addWidget(self.new_seed)
         section('Memory')
+        self.vram_meter = stream.VramMeter(); box.addWidget(self.vram_meter)
         box.addWidget(self.resources)
         self.release_ai_memory = QCheckBox('Release AI memory on close')
         self.release_ai_memory.setChecked(bool(self.settings['release_ai_memory_on_close']))
@@ -591,12 +595,63 @@ class CreateImageDialog(QDialog):
         box.addWidget(self.log_actions); box.addStretch(1)
         for b in self.settings_panel.findChildren(QPushButton):
             b.setAutoDefault(False)
-        self.settings_panel.hide(); outer.addWidget(self.settings_panel)
+        self.settings_box = stream.SlideBox(self.settings_panel, 360)
+        self.settings_box.hide(); outer.addWidget(self.settings_box)
+        self._settings_open = False
+        self.settings_motion = QVariantAnimation(self); self.settings_motion.setDuration(250)
+        self.settings_motion.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self.settings_motion.valueChanged.connect(self._slide_settings)
+        self.settings_motion.finished.connect(self._finish_settings_motion)
 
     def show_settings(self, opened):
         if opened and self.updates_panel.isVisible():
             self.close_updates()
-        self.settings_button.setChecked(bool(opened)); self.settings_panel.setVisible(bool(opened))
+        self.settings_button.setChecked(bool(opened))
+        self._settings_open = bool(opened)
+        if not opened and not self.settings_box.isVisibleTo(self):
+            return
+        self.settings_motion.stop()          # turned round halfway, it goes on from where it is
+        self.settings_box.show()
+        self.settings_motion.setStartValue(self.settings_box.width())
+        self.settings_motion.setEndValue(self.settings_box.full if opened else 0)
+        self.settings_motion.start()
+        self.measure_vram()
+
+    def _slide_settings(self, value):
+        self.settings_box.setFixedWidth(round(value)); self._fit_gap()
+
+    def _slide_updates(self, value):
+        self.updates_panel.setFixedWidth(round(value)); self._fit_gap()
+
+    def _fit_gap(self):
+        """The space beside the panels grows with them, so nothing jumps at the start or end."""
+        wide = sum(w.width() for w in (self.settings_box, self.updates_panel) if w.isVisibleTo(self))
+        self.panel_gap.setFixedWidth(round(14 * min(1., wide / 360)))
+
+    def _finish_settings_motion(self):
+        if not self._settings_open:
+            self.settings_box.hide()
+            self.prompt.setFocus()
+        self._fit_gap(); self._fit_turns()
+
+    def _sliding(self):
+        return QVariantAnimation.State.Running in (self.settings_motion.state(), self.drawer_motion.state())
+
+    # ------------------------------------------------------------ graphics memory (HENRY II)
+    def measure_vram(self):
+        """Four times a second, only while a picture is made or the panel is open."""
+        turn = self.running_turn
+        if turn is None and not self._settings_open:
+            return
+        reading = ai_resources.gpu_used_gb()
+        self.vram_meter.setVisible(reading is not None)
+        if reading is None:
+            return
+        used, total = reading
+        self.vram_meter.set_reading(used, total)
+        if turn is not None:
+            turn.peak = max(turn.peak, used)
+            turn.picture.note = f'   ·   {used:.1f} of {total:.0f} GB VRAM'
 
     def open_updates(self):
         self.show_settings(False)
@@ -739,6 +794,7 @@ class CreateImageDialog(QDialog):
         if not self._drawer_open:
             self.updates_panel.hide()
             self.prompt.setFocus()
+        self._fit_gap(); self._fit_turns()
 
     def close_updates(self):
         self._animate_drawer(False)
@@ -770,7 +826,7 @@ class CreateImageDialog(QDialog):
         if hasattr(self, 'updates_panel') and self.updates_panel.isVisible():
             self.close_updates()
             return
-        if hasattr(self, 'settings_panel') and self.settings_panel.isVisible():
+        if getattr(self, '_settings_open', False):
             self.show_settings(False)
             return
         self.done(QDialog.DialogCode.Rejected)
@@ -789,7 +845,9 @@ class CreateImageDialog(QDialog):
         self._drawer_open = False
         self.updates_panel.hide()
         self.check_updates_button.setChecked(False)
-        self.show_settings(False)
+        self.settings_motion.stop(); self._settings_open = False
+        self.settings_box.hide(); self.settings_button.setChecked(False)
+        self.vram_timer.stop()
         if self.model_manager is not None:
             self.model_manager.close()
         self.work_timer.stop()
@@ -798,7 +856,7 @@ class CreateImageDialog(QDialog):
     def showEvent(self, event):
         self._dialog_exiting = False
         super().showEvent(event)
-        self.fit_timer.start(); self.warm_timer.start()
+        self.fit_timer.start(); self.warm_timer.start(); self.vram_timer.start()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -1323,7 +1381,7 @@ class CreateImageDialog(QDialog):
             self.empty.hint = 'First add the picture: +, paste or drop' if needs and not self.attached else ''
             self.empty.fit(min(860, view.width() - 16), view.height() - 24)
         for turn in self.turns:
-            turn.fit(min(860, view.width() - 16), int(view.height() * .68))
+            turn.fit(min(860, view.width() - 16), int(view.height() * .68), self._sliding())
 
     def _next(self):
         """Start the first waiting turn when nothing else runs."""
@@ -1401,7 +1459,8 @@ class CreateImageDialog(QDialog):
         self._choose_turn(turn)
         self.progress.setRange(0, 100); self.progress.setValue(100)
         self.status.setText('Done.' + (' Kept in your Library → Images.' if kept else ''))
-        records = self._records(); records.append(dict(request=request, path=turn.path, kept=turn.kept, seconds=turn.seconds))
+        records = self._records(); records.append(dict(request=request, path=turn.path, kept=turn.kept, seconds=turn.seconds,
+                                             peak=turn.peak))
         del records[:-20]
         self.refresh()
 
@@ -1414,9 +1473,8 @@ class CreateImageDialog(QDialog):
 
     def _restore(self, record):
         turn = self._add_turn(record['request'])
+        turn.seconds, turn.peak = record['seconds'], record.get('peak', 0.)
         turn.finish(record['path'], record['kept'], animate=False)
-        if record['seconds']:
-            turn.seconds = record['seconds']; turn.finish(record['path'], record['kept'], animate=False)
 
     def _choose_turn(self, turn):
         self.active_turn, self.result_path, self.kept_path = turn, turn.path, turn.kept
