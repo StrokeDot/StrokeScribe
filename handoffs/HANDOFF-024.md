@@ -12,7 +12,7 @@ Date: 2026-12-22 · Written by: HENRY II · Previous: HANDOFF-023
 - Short, plain reports without option letters to look up.
 
 ## Current state
-- NOT PUSHED: 4639975, c38c9c6 (branch proto/1.0.1-exp73, made from exp72). Live in this folder; not
+- NOT PUSHED: 4639975, c38c9c6, d18cb83, f625662 (branch proto/1.0.1-exp73, made from exp72). Live in this folder; not
   started by me. Uncommitted, not mine: AGENTS.md, CLAUDE.md, "Mario Portrait 3.png".
 
 ## What I did (exact files)
@@ -59,11 +59,24 @@ Date: 2026-12-22 · Written by: HENRY II · Previous: HANDOFF-023
   copy-on-paint). Decoded video: 1643 frames identical to the old code's. 24 related test modules OK.
 - Single export runs vary ±15% on this PC; compare medians of alternating runs.
 
+## Export on several cores (owner: "Finish multi-core export"), f625662
+- scenes.py `_timeline_frames` (frame n of the whole video from the project alone); `export_timeline` asks
+  parallel_export.timeline_parallel first, draws what is left on one core. frame_writer: rgba_bytes/write_rgba.
+- Workers = min(cores-2, 6, half the free memory / 2 GB); fewer than 2 or under 120 frames: one core.
+  STROKESCRIBE_EXPORT_WORKERS=1 turns it off. Workers get the app's brush plans (same strokes).
+  4 frames per chunk, at most workers+2 waiting, written strictly in order.
+- Owner project copy (1643 frames, 2560x1440 WebM): 191 s -> 119 / 105 s with 6 workers; 1643 decoded frames
+  identical (framemd5). All StrokeScribe processes peaked at 4.8 GB (about 0.6-0.8 GB a worker).
+- Tests OK: test_speed (incl. 1 core vs 2 workers identical PNGs, cancel), tracks, one_timeline, scenes,
+  export_range, separate_export, element_export, export_error_log, render_pipeline_smoke, camera_step,
+  projects_sound_batch, webm, stream_encode, studio; export_range/separate_export/one_timeline also with
+  workers forced on.
+- A worker that fails after frames are written stops the export with its error (one core only if nothing
+  was written yet).
+
 ## Open
-- Export: next is drawing frames on several cores (parallel_export.py does it for one element only); needs
-  a memory cap (1440p frames). Waiting for the owner.
 - Parallel pre-render (option B): waiting for the owner.
 - Kept frames are still wiped by any app update (version folder) and need the project saved (element IDs).
 
 ## Rollback
-- `git revert c38c9c6 4639975`.
+- `git revert f625662 d18cb83 c38c9c6 4639975` (newest first); multi-core only: STROKESCRIBE_EXPORT_WORKERS=1.
