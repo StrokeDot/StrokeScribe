@@ -13,14 +13,33 @@ from PySide6.QtGui import QImage, QPainter
 from adaptive_hand import adaptive_paint_mask, plan_for, qimage
 
 
+_ORIGINALS=[]      # HENRY II (export speed): [(image, key, frame)], the last few made
+
+
 def original_frame(drawing, image, width, height):
+    """The picture as it is, in its place on a transparent frame. HENRY II (export speed): the
+    same picture at the same place and size is made once (it was cleared and drawn again for
+    every frame); the caller gets its own copy (Qt copies the pixels only if it paints on it)."""
     from color_reveal import artwork_rect
+    rect=artwork_rect(drawing,image,width,height)
+    key=(image.cacheKey(),int(width),int(height),
+         (rect.x(),rect.y(),rect.width(),rect.height()) if hasattr(rect,'x') else repr(rect))
+    for kept_image,kept_key,kept in _ORIGINALS:
+        if kept_key==key and kept_image is image:
+            return QImage(kept)
+    frame=_original_frame(rect,image,width,height)
+    _ORIGINALS.insert(0,(image,key,frame))
+    del _ORIGINALS[3:]
+    return QImage(frame)
+
+
+def _original_frame(rect, image, width, height):
     frame=QImage(width,height,QImage.Format.Format_ARGB32_Premultiplied)
     frame.fill(Qt.GlobalColor.transparent)
     painter=QPainter(frame)
     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
     from source_render import draw_source
-    draw_source(painter,artwork_rect(drawing,image,width,height),image)
+    draw_source(painter,rect,image)
     painter.end()
     return frame
 

@@ -380,13 +380,16 @@ class World:
         return out
 
     def put(self, under, image, frame, view, blend_mode='Normal', opacity=100, fold=False,
-            fold_from=None):
+            fold_from=None, in_place=False):
         """`image` (a frame of one scene, the frame's own picture) placed into a view picture.
         fold (exp.4): bend it into the page's fold found underneath (page_fold.py).
-        fold_from (SPEC-002): the picture with that page, when it is not in `under`."""
+        fold_from (SPEC-002): the picture with that page, when it is not in `under`.
+        in_place (HENRY II, export speed): the caller gives `under` up (it only keeps the result),
+        so it is painted into instead of copied first (a full-size copy for every element on
+        every frame); the same pixels."""
         from PySide6.QtCore import QRectF
         from PySide6.QtGui import QPainter
-        out = under.copy()
+        out = under if in_place else under.copy()
         x, y, w, h = self.place(frame, view, out.width(), out.height())
         strip = None
         if fold:

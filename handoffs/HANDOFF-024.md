@@ -49,9 +49,19 @@ Date: 2026-12-22 · Written by: HENRY II · Previous: HANDOFF-023
 - test_ui_control_regression fails the same way on the old code (font_select hidden): pre-existing.
 - My parallel timing runs ran the PC out of memory once (crash). One heavy job at a time from now on.
 
+## Export, idea 1 (owner: "start the idea one"): less wasted full-size picture work
+- board.py `put(..., in_place=True)`: the 6 callers in timeline_render.py give their picture up, so it is
+  painted into instead of copied (a 2560×1440 copy per element per frame).
+- image_painting.py `original_frame`: the finished original at a place and size is made once (last 3 kept),
+  callers get a shared copy.
+- Export of the owner project copy, alternating runs: before 214.3 / 187.3 / 224.4 s, after 167.2 / 195.6 /
+  191.0 s: median 214 → 191 s (about 11%, less than the 15–25% I estimated: the copies moved to Qt's
+  copy-on-paint). Decoded video: 1643 frames identical to the old code's. 24 related test modules OK.
+- Single export runs vary ±15% on this PC; compare medians of alternating runs.
+
 ## Open
-- Export speed: options not yet sent to the owner. Biggest is rendering export frames in several worker
-  processes (parallel_export.py does it for one element only); needs memory limits (1440p frames).
+- Export: next is drawing frames on several cores (parallel_export.py does it for one element only); needs
+  a memory cap (1440p frames). Waiting for the owner.
 - Parallel pre-render (option B): waiting for the owner.
 - Kept frames are still wiped by any app update (version folder) and need the project saved (element IDs).
 

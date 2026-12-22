@@ -447,7 +447,7 @@ def _erasing(world, elements, erasers, view, out, width, height, state, glides=N
             frame = effect_frame(world.finished(k, q), EXITS[effect], 1. - p)
             out = world.put(out, frame, world.frames[k], view, el['options'].get('blend_mode', 'Normal'),
                             el['options'].get('artwork_opacity', 100),
-                            fold=bool(el['options'].get('follow_fold')))
+                            fold=bool(el['options'].get('follow_fold')), in_place=True)
             continue
         opts = eraser_clips.erase_options(el['options'], item)
         tool = opts['erase']
@@ -458,7 +458,7 @@ def _erasing(world, elements, erasers, view, out, width, height, state, glides=N
         if piece != 'hand':
             out = world.put(out, frame, world.frames[k], view, el['options'].get('blend_mode', 'Normal'),
                             el['options'].get('artwork_opacity', 100),
-                            fold=bool(el['options'].get('follow_fold')))
+                            fold=bool(el['options'].get('follow_fold')), in_place=True)
         if point is not None and piece in (None, 'hand'):
             # exp.190: the eraser (or eraser hand) on the screen, at its own size, so an arm
             # can reach past the picture's edge (it was cut off at the edge of the page)
@@ -535,13 +535,13 @@ def _page(world, lay, state, elements, view, width, height, titles=None, seconds
                     ends = {it.k: (0. if it.already else it.end) for it in lay.items}
                     done = loop_frame(done, opts['loop'], float(state.seconds) - ends.get(k, 0.))
                 out = world.put(out, done, world.frames[k], view,
-                                opts.get('blend_mode', 'Normal'), opts.get('artwork_opacity', 100), fold=bool(opts.get('follow_fold')), fold_from=beneath)
+                                opts.get('blend_mode', 'Normal'), opts.get('artwork_opacity', 100), fold=bool(opts.get('follow_fold')), fold_from=beneath, in_place=True)
             continue
         fraction = active[k]
         if k not in erasers and k not in art_off and piece != 'hand':      # exp.186: being erased: _erasing draws it
             art = element_frame(el['drawing'], opts, fraction, w, h, 'art')
             out = world.put(out, art, world.frames[k], view, opts.get('blend_mode', 'Normal'),
-                            opts.get('artwork_opacity', 100), fold=bool(opts.get('follow_fold')), fold_from=beneath)
+                            opts.get('artwork_opacity', 100), fold=bool(opts.get('follow_fold')), fold_from=beneath, in_place=True)
         if alone or opts.get('layers', 'all') == 'art' or opts.get('hand_off'):
             continue
         if k != hand_k:
@@ -586,7 +586,7 @@ def _page(world, lay, state, elements, view, width, height, titles=None, seconds
             from PySide6.QtGui import QImage
             target = QImage(out.width(), out.height(), QImage.Format.Format_ARGB32_Premultiplied)
             target.fill(0)
-        target = paint_hand_spec(world.put(target, layer, frame, view), spec,
+        target = paint_hand_spec(world.put(target, layer, frame, view, in_place=True), spec,
                                  dict(opts, width=width, height=height, _hand_view=hand_view), place)
         if hand_out is not None:
             hand_out.append(target)
@@ -602,7 +602,7 @@ def _page(world, lay, state, elements, view, width, height, titles=None, seconds
             from PySide6.QtGui import QImage
             out = QImage(page.width(), page.height(), QImage.Format.Format_ARGB32_Premultiplied)
             out.fill(0)
-        out = world.put(out, layer, frame, view)
+        out = world.put(out, layer, frame, view, in_place=True)
         # exp.216 (the user: zoomed out, the hand is outside the frame too): its size follows
         # the zoom out like everything else (it stayed the screen size, twice too big)
         zoom = hand_camera_zoom(world, lay, state, elements, opts.get('_fixed_hand_clips'), seconds) if view_fn else 1.
