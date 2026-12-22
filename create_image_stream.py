@@ -1,7 +1,7 @@
 """HENRY II (the owner: "recreate the UI from OpenLab here"): the parts of the Create Image window.
 
-A stream of turns (what you asked, then the picture), an opening page with ideas, and the
-rounded pieces of the box you type in. create_image_dialog.py puts them together.
+A stream of turns (what you asked, then the picture), the empty place where the picture will
+appear, and the rounded pieces of the box you type in. create_image_dialog.py puts them together.
 """
 from __future__ import annotations
 
@@ -9,14 +9,19 @@ import math
 import time
 from pathlib import Path
 
+import numpy as np
 from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRect, QRectF, QSize, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QFont, QImageReader, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import (
+    QColor, QFont, QImage, QImageIOHandler, QImageReader, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
+    QRadialGradient,
+)
 from PySide6.QtWidgets import (
-    QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy, QStyle,
-    QStyleOptionComboBox, QStylePainter, QToolButton, QVBoxLayout, QWidget,
+    QComboBox, QHBoxLayout, QLabel, QLayout, QPushButton, QStyle,
+    QStyleOptionComboBox, QStylePainter, QVBoxLayout, QWidget,
 )
 
 import theme
+from ai_workflows import SIZES
 
 GRADIENT = ((0., '#4f8cff'), (.55, '#9b6cff'), (1., '#ff6fae'))
 SHORT = Qt.ItemDataRole.UserRole + 1          # the short name a closed list shows
@@ -39,10 +44,6 @@ QFrame#setupBar {{ background: {c['panel']}; border: 1px solid {c['border']}; bo
 QFrame#settingsPanel {{ background: {c['panel']}; border: 1px solid {c['border']}; border-radius: 16px; }}
 QScrollArea#stream, QWidget#streamBody, QWidget#settingsBody {{ background: transparent; border: 0px; }}
 QLabel#sectionName {{ font-size: 14px; font-weight: 600; padding-top: 8px; }}
-QLabel#helloText {{ color: {c['muted']}; font-size: 15px; }}
-QPushButton#idea {{ background: {c['raised']}; border: 1px solid transparent; border-radius: 16px; }}
-QPushButton#idea:hover {{ background: {c['raised_hover']}; }}
-QPushButton#idea QLabel {{ background: transparent; }}
 QLabel#bubble {{ background: {c['raised']}; border-radius: 16px; padding: 10px 15px; font-size: 14px; }}
 QLabel#failed {{ background: {c['raised']}; color: {c['bad']}; border-radius: 14px; padding: 12px 16px; }}
 QLabel#small {{ color: {c['muted']}; font-size: 12px; }}
@@ -75,9 +76,9 @@ def star(rect):
 class FlowLayout(QLayout):
     """Puts widgets side by side and starts a new line when the row is full."""
 
-    def __init__(self, parent=None, gap=8):
+    def __init__(self, parent=None, gap=8, centred=False):
         super().__init__(parent)
-        self.items, self.gap = [], gap
+        self.items, self.gap, self.centred = [], gap, centred
         self.setContentsMargins(0, 0, 0, 0)
 
     def addItem(self, item): self.items.append(item)
@@ -115,8 +116,9 @@ class FlowLayout(QLayout):
         y = 0
         for line in lines:
             tall = max((size.height() for _, _, size in line), default=0)
+            spare = rect.width() - (line[-1][1] + line[-1][2].width()) if line and self.centred else 0
             for item, x, size in line if move else ():
-                item.setGeometry(QRect(QPoint(rect.x() + x, rect.y() + y + (tall - size.height()) // 2), size))
+                item.setGeometry(QRect(QPoint(rect.x() + spare // 2 + x, rect.y() + y + (tall - size.height()) // 2), size))
             y += tall + self.gap
         return max(0, y - self.gap)
 
@@ -188,85 +190,50 @@ class Segments(QWidget):
         p.setBrush(QColor(c['border_strong'])); p.drawRoundedRect(QRectF(3 + self.at * self.step, 3, self.step, 28), 14, 14)
 
 
-class Logo(QWidget):
-    def __init__(self, size=52):
-        super().__init__(); self.setFixedSize(size, size)
-
-    def paintEvent(self, event):
-        p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()); p.fillPath(star(r), gradient(r))
-
-
-class HelloTitle(QWidget):
-    """"Hello." in OpenLab's colours, then the question."""
-    def __init__(self):
-        super().__init__()
-        self.words = ('Hello.', ' What shall we make?')
-        self.setFixedHeight(54)
-        self.setAccessibleName(''.join(self.words))
-
-    def paintEvent(self, event):
-        # Set here: the app's style sheet would replace a font given to the widget.
-        p = QPainter(self); font = QFont(self.font()); font.setPixelSize(36); font.setWeight(QFont.Weight.DemiBold)
-        p.setFont(font)
-        while font.pixelSize() > 18 and p.fontMetrics().horizontalAdvance(''.join(self.words)) > self.width():
-            font.setPixelSize(font.pixelSize() - 2); p.setFont(font)
-        first = p.fontMetrics().horizontalAdvance(self.words[0])
-        pen = QPen(); pen.setBrush(gradient(QRectF(0, 0, first, 54))); p.setPen(pen)
-        p.drawText(QRectF(0, 0, first + 4, 54), Qt.AlignmentFlag.AlignVCenter, self.words[0])
-        p.setPen(QColor(theme.colors()['text']))
-        p.drawText(QRectF(first, 0, self.width() - first, 54), Qt.AlignmentFlag.AlignVCenter, self.words[1])
+def shape_of(path):
+    """Width and height of a picture, as you see it (a photo turned on its side counts as turned)."""
+    reader = QImageReader(str(path)); size = reader.size()
+    if not size.isValid() or size.isEmpty():
+        return QSize(1344, 768)
+    if reader.transformation() & QImageIOHandler.Transformation.TransformationRotate90:
+        size.transpose()
+    return size
 
 
-class Hello(QWidget):
-    idea_chosen = Signal(str)
+# The moving colours are worked out for a few points and stretched, so they cost almost nothing.
+_WAVE_X, _WAVE_Y = np.meshgrid(np.linspace(0., 1., 40), np.linspace(0., 1., 24))
+_WAVE_COLOURS = np.array([[79, 140, 255], [155, 108, 255], [255, 111, 174]], float)
 
-    def __init__(self, ideas):
-        super().__init__()
-        box = QVBoxLayout(self); box.setContentsMargins(0, 20, 0, 20); box.setSpacing(12)
-        box.addStretch(1); box.addWidget(Logo()); box.addWidget(HelloTitle())
-        text = QLabel('Everything runs on this PC. Describe a picture, or add one to remix or edit it.')
-        text.setObjectName('helloText'); text.setWordWrap(True); box.addWidget(text); box.addSpacing(10)
-        self.grid = QGridLayout(); self.grid.setSpacing(10); box.addLayout(self.grid); box.addStretch(2)
-        self.cards = []
-        for idea in ideas:
-            card = QPushButton(); card.setObjectName('idea'); card.setMinimumHeight(104); card.setAutoDefault(False)
-            card.setAccessibleName(idea)
-            card.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-            words = QLabel(idea); words.setWordWrap(True); words.setAlignment(Qt.AlignmentFlag.AlignTop)
-            words.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            inner = QVBoxLayout(card); inner.setContentsMargins(14, 12, 14, 12); inner.addWidget(words)
-            card.clicked.connect(lambda checked=False, t=idea: self.idea_chosen.emit(t))
-            self.cards.append(card)
-        self.columns = 0; self.arrange()
 
-    def arrange(self):
-        columns = 4 if self.width() >= 680 else 2
-        if columns != self.columns:
-            self.columns = columns
-            for i, card in enumerate(self.cards):
-                self.grid.addWidget(card, i // columns, i % columns)
-            for i in range(4):
-                self.grid.setColumnStretch(i, 1 if i < columns else 0)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event); self.arrange()
+def moving_colours(seconds, back, strength):
+    """Slow waves of OpenLab's three colours over the background colour."""
+    x, y, t = _WAVE_X, _WAVE_Y, seconds
+    waves = np.stack([np.sin(3.1 * x + 1.7 * y + .9 * t) + np.sin(4.3 * y - .7 * t + 1.),
+                      np.sin(3.7 * y - 2.3 * x - .8 * t + 2.) + np.sin(3.3 * x + .6 * t),
+                      np.sin(2.9 * x - 3.1 * y + .7 * t + 4.) + np.sin(2.1 * (x + y) - 1.1 * t)], -1)
+    share = np.clip(waves / 2., 0., 1.) ** 1.6 * strength
+    total = share.sum(-1, keepdims=True); share /= np.maximum(1., total)
+    base = np.array([back.red(), back.green(), back.blue()], float)
+    rgb = share @ _WAVE_COLOURS + (1. - share.sum(-1, keepdims=True)) * base
+    data = np.ascontiguousarray(rgb.astype(np.uint8))
+    return QImage(data.data, data.shape[1], data.shape[0], data.shape[1] * 3, QImage.Format.Format_RGB888).copy()
 
 
 class Picture(QWidget):
-    """One result: waiting, being drawn (the light sweeps, the star turns), or the picture."""
+    """The place of a picture: empty, waiting, being made (moving colours, a ring that fills), or done."""
     clicked = Signal()
 
-    def __init__(self):
+    def __init__(self, state='queued', shape=None):
         super().__init__()
-        self.image = QPixmap(); self.scaled = QPixmap(); self.state = 'queued'
-        self.text, self.percent, self.started = 'Waiting', -1, time.monotonic()
-        self.shown = 1.
-        self.reveal = QVariantAnimation(self); self.reveal.setDuration(600)
+        self.image = QPixmap(); self.scaled = QPixmap(); self.state = state
+        self.shape = shape or QSize(1344, 768)
+        self.text, self.hint, self.percent, self.started = 'Waiting for the one before it', '', -1, time.monotonic()
+        self.shown, self.ring = 1., 0.
+        self.reveal = QVariantAnimation(self); self.reveal.setDuration(700)
         self.reveal.setStartValue(0.); self.reveal.setEndValue(1.)
-        self.reveal.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.reveal.setEasingCurve(QEasingCurve.Type.InOutCubic)
         self.reveal.valueChanged.connect(self._reveal)
-        self.fit(520, 420)
+        self.fit(620, 420)
 
     def _reveal(self, value):
         self.shown = float(value); self.update()
@@ -276,6 +243,8 @@ class Picture(QWidget):
 
     def finish(self, path, animate=True):
         self.image = QPixmap(str(path)); self.state = 'done'
+        if not self.image.isNull():
+            self.shape = self.image.size()
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip('Click to open it full size')
         self.fit(*self.room)
@@ -283,12 +252,12 @@ class Picture(QWidget):
             self.shown = 0.; self.reveal.start()
 
     def fit(self, width, height):
-        """The most room there is; the picture keeps its shape."""
+        """The most room there is; every state has the picture's own shape, so nothing jumps."""
         self.room = (width, height)
-        if self.state != 'done' or self.image.isNull():
-            self.setFixedSize(max(200, min(520, width)), 300); return
-        size = self.image.size().scaled(QSize(max(120, min(620, width)), max(200, height)),
-                                        Qt.AspectRatioMode.KeepAspectRatio)
+        size = self.shape.scaled(QSize(max(120, min(760, width)), max(200, height)),
+                                 Qt.AspectRatioMode.KeepAspectRatio)
+        if self.image.isNull():
+            self.setFixedSize(size); self.update(); return
         if size == self.size() and not self.scaled.isNull():
             return
         ratio = self.devicePixelRatioF()
@@ -301,41 +270,69 @@ class Picture(QWidget):
         if self.state == 'done' and event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit()
 
+    def _lines(self, p, top, lines):
+        """Centred lines of text: (words, colour, pixels, bold)."""
+        for words, colour, pixels, bold in lines:
+            font = QFont(self.font()); font.setPixelSize(pixels)
+            font.setWeight(QFont.Weight.DemiBold if bold else QFont.Weight.Normal)
+            p.setFont(font); p.setPen(QColor(colour))
+            width = self.width() - 24
+            p.drawText(QRectF(12, top, width, pixels * 1.6), Qt.AlignmentFlag.AlignCenter,
+                       p.fontMetrics().elidedText(words, Qt.TextElideMode.ElideRight, width))
+            top += pixels * 1.6
+
     def paintEvent(self, event):
         c = theme.colors(); p = QPainter(self); r = QRectF(self.rect())
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        shape = QPainterPath(); shape.addRoundedRect(r, 16, 16)
-        p.setClipPath(shape)
-        if self.state == 'done':
-            p.setOpacity(self.shown)
-            if self.scaled.isNull():
-                p.fillRect(r, QColor(c['panel'])); p.setPen(QColor(c['muted']))
-                p.drawText(r, Qt.AlignmentFlag.AlignCenter, 'This picture was moved or deleted.')
-            else:
-                p.drawPixmap(0, 0, self.scaled)
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+        middle = r.center()
+        if self.state == 'empty':
+            pen = QPen(QColor(c['border_strong']), 1.5, Qt.PenStyle.DashLine); pen.setDashPattern([5, 5])
+            p.setPen(pen); p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 16, 16)
+            self._lines(p, middle.y() - (22 if self.hint else 12),
+                        [('Your picture will appear here', c['muted'], 15, False)]
+                        + ([(self.hint, c['dim'], 13, False)] if self.hint else []))
             return
-        p.fillRect(r, QColor(c['raised']))
-        now = time.monotonic(); W, H = r.width(), r.height()
-        if self.state == 'running':
-            x = -W * .6 + (now * .55 % 1.) * W * 2.2
-            light = QLinearGradient(QPointF(x, 0), QPointF(x + W * .5, H * .3))
-            for at, alpha in ((0, 0), (.5, 60), (1, 0)):
-                light.setColorAt(at, QColor(139, 108, 255, alpha))
-            p.fillRect(r, light)
-        icon = QRectF(18, H - 40, 20, 20)
-        p.save(); p.translate(icon.center())
-        if self.state == 'running':
-            p.rotate(now * 150 % 360)
-        turned = QRectF(-10, -10, 20, 20); p.fillPath(star(turned), gradient(turned)); p.restore()
-        p.setPen(QColor(c['text']))
-        line = self.text
-        if self.state == 'running':
-            line += f'   {int(now - self.started)} s'
-        p.drawText(QRectF(48, H - 44, W - 64, 28), Qt.AlignmentFlag.AlignVCenter,
-                   p.fontMetrics().elidedText(line, Qt.TextElideMode.ElideRight, int(W - 64)))
-        if self.state == 'running' and self.percent >= 0:
-            bar = QRectF(0, H - 4, W * min(100, self.percent) / 100, 4)
-            p.fillRect(bar, gradient(QRectF(0, 0, W, 4)))
+        shape = QPainterPath(); shape.addRoundedRect(r, 16, 16); p.setClipPath(shape)
+        now = time.monotonic()
+        if self.state == 'done' and self.shown >= 1.:
+            self._done(p, r, c); return
+        busy = self.state != 'queued'
+        p.drawImage(r, moving_colours(now * 1.3 if busy else 0., QColor(c['raised']), .75 if busy else .12))
+        if self.state == 'done':                     # the colours melt into the picture
+            p.setOpacity(self.shown); self._done(p, r, c); return
+        # A calm disc keeps the ring and the words readable on the colours.
+        shade = QRadialGradient(middle, max(r.width(), r.height()) * .42)
+        dark = QColor(c['window'])
+        for at, alpha in ((0, 215), (.45, 160), (1, 0)):
+            dark.setAlpha(alpha); shade.setColorAt(at, dark)
+        p.fillRect(r, shade)
+        disc = QRectF(middle.x() - 38, middle.y() - 74, 76, 76)
+        if busy:
+            self.ring += (max(0, min(100, self.percent)) - self.ring) * .12
+            track = QColor(c['text']); track.setAlpha(45)
+            p.setPen(QPen(track, 4)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawEllipse(disc)
+            pen = QPen(); pen.setBrush(gradient(disc)); pen.setWidthF(4); pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            p.setPen(pen)
+            if self.percent >= 0:                    # how far it is
+                p.drawArc(disc, 90 * 16, -round(self.ring * 3.6 * 16))
+            else:                                    # loading: no number yet, so it goes round
+                p.drawArc(disc, -round(now * 260 % 360 * 16), 90 * 16)
+        size = 34 * (1. + (.09 * math.sin(now * 3.2) if busy else 0.))
+        p.save(); p.translate(disc.center())
+        if busy:
+            p.rotate(now * 60 % 360)
+        turned = QRectF(-size / 2, -size / 2, size, size); p.fillPath(star(turned), gradient(turned)); p.restore()
+        lines = [(self.text, c['text'], 15, True)]
+        if busy:
+            lines.append((f'{int(now - self.started)} s', c['muted'], 13, False))
+        self._lines(p, disc.bottom() + 14, lines)
+
+    def _done(self, p, r, c):
+        if self.scaled.isNull():
+            p.fillRect(r, QColor(c['raised'])); p.setPen(QColor(c['muted']))
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, 'This picture was moved or deleted.')
+        else:
+            p.drawPixmap(0, 0, self.scaled)
 
 
 def thumbnail(path, size):
@@ -385,16 +382,17 @@ class Turn(QWidget):
             self.bubble = None
         meta = QLabel(about); meta.setObjectName('small'); meta.setAlignment(Qt.AlignmentFlag.AlignRight)
         box.addWidget(meta)
-        self.picture = Picture(); self.picture.clicked.connect(lambda: self.action.emit('open', self))
-        box.addWidget(self.picture)
+        shape = shape_of(request['images'][0]) if request['images'] else QSize(*SIZES.get(request['size'], (1344, 768)))
+        self.picture = Picture(shape=shape); self.picture.clicked.connect(lambda: self.action.emit('open', self))
+        box.addWidget(self.picture, 0, Qt.AlignmentFlag.AlignHCenter)
         self.problem = QLabel(); self.problem.setObjectName('failed'); self.problem.setWordWrap(True)
         self.problem.setTextFormat(Qt.TextFormat.PlainText)
         self.problem.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         box.addWidget(self.problem)
-        self.meta = QLabel(); self.meta.setObjectName('small')
+        self.meta = QLabel(); self.meta.setObjectName('small'); self.meta.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.meta.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         box.addWidget(self.meta)
-        holder = QWidget(); flow = FlowLayout(holder, 6)
+        holder = QWidget(); flow = FlowLayout(holder, 6, centred=True)
         self.use_button = self._button(flow, use_text, 'use', 'Put this picture in your project and close this window.')
         self.use_button.setObjectName('primary')
         self.keep_button = self._button(flow, 'Keep editing', 'keep', 'Change this result further: it becomes the picture of the next edit.')

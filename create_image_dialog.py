@@ -16,7 +16,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QEvent, Qt, QThread, QTimer, QUrl, QVariantAnimation, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QSize, Qt, QThread, QTimer, QUrl, QVariantAnimation, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QTextCursor
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit,
@@ -38,10 +38,10 @@ HINTS = {'generate': 'Describe the picture you want',
          'remix': 'Say what the new version should look like (optional)',
          'edit': 'Say what to change, for example: make the background plain white',
          'lineart': 'How the line art should look'}
-IDEAS = ('A friendly cartoon coffee cup with steam, bold clean shapes, flat colours, white background',
-         'A lighthouse on a cliff at sunset, simple flat illustration',
-         'A curious fox reading a book, black ink drawing on white paper',
-         'Poster that says "HELLO" in big hand-drawn letters, bright colours')
+HELP = {'generate': '<b>Create</b>: makes a new picture from your words.',
+        'remix': '<b>Remix</b>: draws a new version of your whole picture. Change % sets how different it gets.',
+        'edit': '<b>Edit</b>: changes only what you ask for and keeps the rest. Add up to 3 pictures.',
+        'lineart': '<b>Line art</b>: turns your picture into clean black outlines that StrokeScribe can draw.'}
 READY = 'Enter to generate   ·   Shift+Enter for a new line   ·   paste or drop images'
 IMAGE_TYPES = ('.png', '.jpg', '.jpeg', '.webp', '.bmp')
 
@@ -389,7 +389,7 @@ class CreateImageDialog(QDialog):
         header.addWidget(self.settings_button)
         root.addLayout(header)
 
-        # The stream: the opening page, or your turns.
+        # The stream: the empty place of your first picture, then your turns.
         self.stream = QScrollArea(); self.stream.setObjectName('stream')
         self.stream.setWidgetResizable(True); self.stream.setFrameShape(QFrame.Shape.NoFrame)
         self.stream.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -398,8 +398,8 @@ class CreateImageDialog(QDialog):
         middle = QHBoxLayout(body); middle.setContentsMargins(8, 0, 8, 0)
         middle.addStretch(1); middle.addWidget(column, 1000); middle.addStretch(1)
         self.turns_layout = QVBoxLayout(column); self.turns_layout.setContentsMargins(0, 0, 0, 0)
-        self.hello = stream.Hello(IDEAS); self.hello.idea_chosen.connect(self.use_idea)
-        self.turns_layout.addWidget(self.hello, 1)
+        self.empty = stream.Picture('empty')
+        self.turns_layout.addWidget(self.empty, 1, Qt.AlignmentFlag.AlignCenter)
         self.turns_layout.addStretch(0)
         self.stream.setWidget(body)
         self.stream.verticalScrollBar().rangeChanged.connect(self._follow)
@@ -439,6 +439,8 @@ class CreateImageDialog(QDialog):
         # The box you type in.
         self.composer = QFrame(); self.composer.setObjectName('composer'); self.composer.setMaximumWidth(1000)
         box = QVBoxLayout(self.composer); box.setContentsMargins(16, 10, 12, 10); box.setSpacing(6)
+        self.task_help = QLabel(); self.task_help.setObjectName('small'); self.task_help.setWordWrap(True)
+        box.addWidget(self.task_help)
         self.inputs = InputImages(); self.inputs.changed.connect(self._images_changed)
         box.addWidget(self.inputs)
         self.prompt = PromptEdit(); self.prompt.setFixedHeight(48)
@@ -452,7 +454,7 @@ class CreateImageDialog(QDialog):
         self.add_button.setFixedWidth(40); self.add_button.setAccessibleName('Add an image')
         self.add_button.setToolTip('Add an image. You can also paste one (Ctrl+V) or drop it on this window.')
         self.add_button.clicked.connect(self.choose_image); flow.addWidget(self.add_button)
-        self.task_switch = stream.Segments([(k, SHORT_TASKS[k], text) for k, text in TASKS])
+        self.task_switch = stream.Segments([(k, SHORT_TASKS[k], HELP[k]) for k, _ in TASKS])
         self.task_buttons = self.task_switch.buttons
         for key, button in self.task_buttons.items():
             button.clicked.connect(lambda checked=False, k=key: self.set_task(k))
@@ -463,7 +465,7 @@ class CreateImageDialog(QDialog):
         for name, (w, h) in SIZES.items():
             self.size_box.addItem(f'{name}   {w}×{h}' + ('   slower' if w * h > 1.5e6 else ''), name)
             self.size_box.setItemData(self.size_box.count() - 1, name, stream.SHORT)
-        flow.addWidget(self.size_box)
+        self.size_box.currentIndexChanged.connect(self._fit_turns); flow.addWidget(self.size_box)
         self.strength = QSpinBox(); self.strength.setObjectName('pill')
         self.strength.setRange(10, 100); self.strength.setSingleStep(5)
         self.strength.setValue(60); self.strength.setPrefix('Change '); self.strength.setSuffix(' %')
@@ -920,6 +922,7 @@ class CreateImageDialog(QDialog):
         if moved:
             self.prompt.setPlainText(self.prompts.get(group(key), LINE_ART_PROMPT if key == 'lineart' else ''))
         self.prompt.setPlaceholderText(HINTS[key])
+        self.task_help.setText(HELP[key])
         self.inputs.blockSignals(True)
         self.inputs.set_limit(images_allowed(key) or MAX_IMAGES)
         self.inputs.set_paths(self.attached)
@@ -1068,6 +1071,7 @@ class CreateImageDialog(QDialog):
         self.cancel_button.setEnabled(busy)
         self.inputs.setVisible(bool(images_allowed(self.task)) and bool(self.attached))
         self._ready = engine_ok and have and license_ok and (not busy or drawing)
+        self._fit_turns()
         for turn in self.turns:
             turn.use_button.setEnabled(not busy)      # using one closes the window
         self._prompt_changed()
@@ -1247,11 +1251,6 @@ class CreateImageDialog(QDialog):
         self._start(AIWorker('download', paths=self.paths, files=files, name=model.name), ready)
 
     # ------------------------------------------------------------ asking (HENRY II, OpenLab)
-    def use_idea(self, words):
-        self.set_task('generate')
-        self.prompt.setPlainText(words); self.prompt.setFocus()
-        self.prompt.moveCursor(QTextCursor.MoveOperation.End)
-
     def generate(self):
         """Send what is in the box. More can be sent while one is being made: they wait in line."""
         if not self.generate_button.isEnabled():
@@ -1306,7 +1305,7 @@ class CreateImageDialog(QDialog):
         return turn
 
     def _show_stream(self):
-        self.hello.setVisible(not self.turns)
+        self.empty.setVisible(not self.turns)
         self.new_chat_button.setVisible(bool(self.turns))
         self.turns_layout.setStretch(self.turns_layout.count() - 1, 1 if self.turns else 0)
 
@@ -1315,10 +1314,16 @@ class CreateImageDialog(QDialog):
         if self._following:
             bar = self.stream.verticalScrollBar(); bar.setValue(bar.maximum())
 
-    def _fit_turns(self):
+    def _fit_turns(self, *args):
         view = self.stream.viewport()
+        if not self.turns:                 # it already has the shape your picture will get
+            needs = images_allowed(self.task)
+            self.empty.shape = (stream.shape_of(self.attached[0]) if needs and self.attached else
+                                QSize(*SIZES[self.size_box.currentData()]))
+            self.empty.hint = 'First add the picture: +, paste or drop' if needs and not self.attached else ''
+            self.empty.fit(min(860, view.width() - 16), view.height() - 24)
         for turn in self.turns:
-            turn.fit(min(860, view.width() - 16), int(view.height() * .72))
+            turn.fit(min(860, view.width() - 16), int(view.height() * .68))
 
     def _next(self):
         """Start the first waiting turn when nothing else runs."""

@@ -139,20 +139,35 @@ class SmoothGeneratorTests(unittest.TestCase):
         finally:
             d.live_update_worker = None
 
-    def test_opening_page_offers_ideas_and_comes_back_with_new_chat(self):
+    def test_empty_place_has_the_shape_of_the_picture_and_modes_are_explained(self):
         d=self.dialog
         d.show();APP.processEvents()
-        self.assertTrue(d.hello.isVisible())
+        self.assertTrue(d.empty.isVisible())
         self.assertFalse(d.settings_panel.isVisible(),'Technical information starts closed')
-        d.hello.cards[0].click()
-        self.assertEqual((d.task,d.prompt.toPlainText()),('generate',d.hello.cards[0].accessibleName()))
+        d.size_box.setCurrentIndex(d.size_box.findData('Tall 9:16'))
+        self.assertGreater(d.empty.height(),d.empty.width())
+        d.size_box.setCurrentIndex(d.size_box.findData('Wide 16:9'))
+        self.assertGreater(d.empty.width(),d.empty.height())
+        told=set()
+        for key in ('remix','edit','lineart','generate'):
+            d.set_task(key);told.add(d.task_help.text())
+            self.assertEqual(bool(d.empty.hint),key!='generate')
+        self.assertEqual(len(told),4)
+        # The picture arrives in the place, and at the size, where the animation was.
+        turn=d._add_turn(dict(task='generate',model='flux2_klein_4b',variant='bf16',prompt='x',images=[],
+                              size='Wide 16:9',strength=60,seed=1))
+        turn.start();turn.progress(40,'Creating');before=turn.picture.size()
+        wide=Path(self.tmp.name)/'wide.png'
+        pix=QPixmap(1344,768);pix.fill(QColor('#7954dc'));pix.save(str(wide));turn.finish(str(wide),None)
+        self.assertEqual(turn.picture.size(),before)
+        d.new_chat()
         image=Path(self.tmp.name)/'made.png'
         pix=QPixmap(60,40);pix.fill(QColor('#7954dc'));pix.save(str(image))
         with patch('create_image_dialog.keep_in_library',return_value=None):
             d.on_result(str(image))
-        self.assertFalse(d.hello.isVisible())
+        self.assertFalse(d.empty.isVisible())
         d.new_chat()
-        self.assertTrue(d.hello.isVisible());self.assertEqual(d.turns,[])
+        self.assertTrue(d.empty.isVisible());self.assertEqual(d.turns,[])
 
     def test_busy_motion_updates_at_display_rate_without_inventing_progress(self):
         d=self.dialog
