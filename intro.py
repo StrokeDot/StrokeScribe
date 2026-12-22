@@ -22,26 +22,21 @@ BACKGROUND = QColor('#0b0b0e')
 TEXT = QColor('#f5f5f7')
 WRITE_MS = 1000          # how long the pen takes to write the name
 FADE_MS = 280            # how long the screen takes to fade away
+LOGO_SIZE = 46
 LONGEST_WAIT = 2.0       # never wait longer than this for the writing itself
 
 
-def _logo(path, size=96):
-    """The logo at the size it is drawn. A logo on a white square (StrokeScribe's) loses
-    the white, so only its drawing shows on the dark screen."""
+def _logo(path, size):
+    """The app's own logo, unchanged, drawn with the screen's real pixels (sharp at 125-200 %)."""
     image = QImage(str(path))
     if image.isNull():
         return QPixmap()
-    image = image.convertToFormat(QImage.Format.Format_ARGB32).scaled(
-        size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-    pixels = [(x, y, QColor.fromRgba(image.pixel(x, y))) for y in range(image.height()) for x in range(image.width())]
-    white = sum(1 for _x, _y, c in pixels if c.alpha() > 200 and min(c.red(), c.green(), c.blue()) > 235)
-    if white > len(pixels) * 0.25:
-        for x, y, c in pixels:
-            whiteness = min(c.red(), c.green(), c.blue())
-            if whiteness > 150:
-                c.setAlpha(max(0, min(c.alpha(), int((255 - whiteness) * 255 / 105))))
-                image.setPixelColor(x, y, c)
-    return QPixmap.fromImage(image)
+    screen = QGuiApplication.primaryScreen()
+    ratio = max(1.0, float(screen.devicePixelRatio())) if screen is not None else 1.0
+    pixmap = QPixmap.fromImage(image.scaled(round(size * ratio), round(size * ratio), Qt.AspectRatioMode.KeepAspectRatio,
+                                            Qt.TransformationMode.SmoothTransformation))
+    pixmap.setDevicePixelRatio(ratio)
+    return pixmap
 
 
 class Intro(QWidget):
@@ -52,7 +47,7 @@ class Intro(QWidget):
         self.setWindowTitle(name.title() + ' is opening')
         self.name = name
         self.accent = QColor(accent)
-        self.logo = _logo(logo_path)
+        self.logo = _logo(logo_path, LOGO_SIZE)
         self.font_ = QFont('Segoe UI')
         self.font_.setPixelSize(44)
         self.font_.setWeight(QFont.Weight.ExtraBold)
@@ -153,7 +148,7 @@ class Intro(QWidget):
         sheet.setColorAt(1, BACKGROUND)
         p.fillRect(QRectF(pen_x, top - 40, self.width() - pen_x, text_h + 94), sheet)
         # the logo, the "pen", with a soft glow in the app's colour
-        size = 46
+        size = LOGO_SIZE
         logo_rect = QRectF(pen_x + 8, centre_y - size / 2, size, size)
         glow = QRadialGradient(logo_rect.center(), 40)
         c = QColor(self.accent)
@@ -164,5 +159,5 @@ class Intro(QWidget):
         p.setBrush(glow)
         p.drawEllipse(logo_rect.center(), 40, 40)
         if not self.logo.isNull():
-            p.drawPixmap(logo_rect.toRect(), self.logo)
+            p.drawPixmap(logo_rect.topLeft(), self.logo)
         p.end()

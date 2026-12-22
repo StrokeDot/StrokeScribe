@@ -27,3 +27,8 @@ Date: 2026-12-22 · Written by: HENRY II · Previous: HANDOFF-021
 
 ## Open problems
 - While the window itself is being built (2-4 s) the intro stands still with the name written (Qt cannot paint then).
+
+## Later the same day
+- Owner: "The logo of StrokeScribe is not correct." The intro had cut away the logo's white tile and used the small
+  256 px icon. Now it draws assets/strokescribe_logo.png (the master the top bar uses) unchanged and sharp at the
+  screen's scale, and the line and glow use the app's own purple (#9A82FF, dark theme `brand`). MotionCraft unchanged.

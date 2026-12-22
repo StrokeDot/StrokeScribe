@@ -84,7 +84,7 @@ def main():
         if os.environ.get('STROKESCRIBE_STARTUP_TEST')!='1':
             try:
                 import intro as intro_screen
-                intro=intro_screen.Intro('STROKESCRIBE', root/'assets'/'strokescribe_icon.png', '#6c4cf5')
+                intro=intro_screen.Intro('STROKESCRIBE', root/'assets'/'strokescribe_logo.png', '#9A82FF')
                 intro.start()
                 def load():
                     import app, engine
