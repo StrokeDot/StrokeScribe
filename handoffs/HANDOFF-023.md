@@ -9,7 +9,7 @@ Date: 2026-12-22 · Written by: HENRY II · Previous: HANDOFF-022
   my history" (careful, look-only).
 
 ## Current state
-- NOT PUSHED: e00b496 (branch proto/1.0.1-exp72). Not merged into the dev branch (that is a release).
+- Pushed on the owner's OK: e00b496 (branch proto/1.0.1-exp72). Not merged into the dev branch (that is a release).
 - Live in this folder (it is the app). Not started by me; the owner checks it with Launch.cmd.
 
 ## What I did (exact files)
