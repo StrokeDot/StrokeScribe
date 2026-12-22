@@ -4044,15 +4044,29 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
             self.home.new_requested.connect(self.home_new)
             self.home.open_requested.connect(self.home_open)
             self.home.back_requested.connect(self.hide_home)
+            self.home.renders.busy_folders=self.busy_render_folders
+            self.home.renders.frames_folder=lambda: self.segment_cache.folder
+            self.home.renders.clear_frames=self.delete_ready_frames
             self.centralWidget().installEventFilter(self)
         self.home.hand=getattr(self,'hand',None)
         self.home.restyle()
         self.home.set_can_go_back(bool(getattr(self,'project_path',None)) or
                                   bool(self.drawing is not None and self.drawing.strokes))
         self.home.setGeometry(self.centralWidget().rect())
-        self.home.refresh()
+        self.home.show_projects()
+        self.home.refresh(); self.home.renders.refresh()
         self.home.show(); self.home.raise_(); self.home.setFocus()
         return self.home
+
+    def busy_render_folders(self):
+        """The export being made now: Home never lists or deletes it."""
+        return [self.worker.folder] if self.worker is not None and self.worker.isRunning() else []
+
+    def delete_ready_frames(self):
+        """Home > Renders folder: the pre-render frames on disk. Not while Pre-render makes them."""
+        if self._prerender_all: return False
+        self.segment_cache.clear_disk()
+        return True
 
     def hide_home(self):
         if getattr(self,'home',None) is not None:
@@ -10270,6 +10284,7 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
                'Choose destination; a new sequence folder will be created')
         parent=QFileDialog.getExistingDirectory(self,title)
         if not parent: return
+        import renders; renders.remember(parent)           # listed on Home > Renders folder
         import copy
         folder=Path(parent)/datetime.now().strftime('StrokeScribe_%Y%m%d_%H%M%S_%f')
         options=self.options()

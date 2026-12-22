@@ -10,6 +10,9 @@ them. When a project is saved (or opened and its pictures are ready), a small
 preview picture is kept in StrokeScribe's settings folder, keyed by the project's
 path. A project without one shows its initials until it is opened once.
 
+"Renders folder" shows the exported videos and pre-render frames with their sizes, to
+delete the ones that are not needed any more (see renders.py).
+
 File > Home (Ctrl+H) brings Home back at any time; Esc or "Back to project" leaves it.
 """
 from __future__ import annotations
@@ -22,6 +25,7 @@ from pathlib import Path
 
 SUFFIX = '.strokescribe'
 PREVIEW_W, PREVIEW_H = 320, 180
+CHECK = (Path(__file__).resolve().parent / 'assets' / 'check.png').as_posix()
 
 
 # ---------------------------------------------------------------- places
@@ -302,8 +306,10 @@ def _widgets():
             self.new_button = SideButton('New project', 'plus', primary=True)
             self.open_button = SideButton('Open project…', 'open')
             self.folder_button = SideButton('Projects folder', 'folder')
+            self.renders_button = SideButton('Renders folder', 'animation')
+            self.renders_button.setToolTip('See how much space your exported videos take, and delete old ones')
             self.back_button = SideButton('Back to project', 'home')
-            for b in (self.new_button, self.open_button, self.folder_button):
+            for b in (self.new_button, self.open_button, self.folder_button, self.renders_button):
                 s.addWidget(b)
             s.addSpacing(8)
             s.addWidget(self.back_button)
@@ -340,11 +346,18 @@ def _widgets():
             self.empty.setObjectName('homeMuted'); self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
             m.addWidget(self.empty)
             row.addWidget(main, 1)
+            self.projects_page = main
+            from renders import RendersPage
+            self.renders = RendersPage(); self.renders.hide()
+            row.addWidget(self.renders, 1)
 
             self.new_button.clicked.connect(self.new_requested)
             self.open_button.clicked.connect(lambda: self.open_requested.emit(''))
             self.folder_button.clicked.connect(self._open_folder)
             self.back_button.clicked.connect(self.back_requested)
+            self.renders_button.clicked.connect(self.show_renders)
+            self.renders.back.connect(self.show_projects)
+            self.renders.total_changed.connect(self._show_total)
             self.restyle()
 
         def restyle(self):
@@ -360,10 +373,32 @@ def _widgets():
                 f"QPushButton#homeSide {{ text-align: left; padding: 8px 14px; border-radius: 9px;"
                 f" background: {k['raised']}; border: 1px solid {k['border']}; color: {k['text']}; }}"
                 f"QPushButton#homeSide:hover {{ background: {k['raised_hover']}; border-color: {k['border_strong']}; }}"
-                f"QPushButton#primary {{ text-align: left; padding: 8px 14px; border-radius: 9px; }}")
+                f"QPushButton#primary {{ text-align: left; padding: 8px 14px; border-radius: 9px; }}"
+                f"QTreeWidget#homeRenders {{ background: {k['panel']}; color: {k['text']};"
+                f" border: 1px solid {k['border']}; border-radius: 9px; }}"
+                f"QTreeWidget#homeRenders::item {{ padding: 6px 4px; }}"
+                f"QTreeWidget#homeRenders::item:selected {{ background: {k['selection']}; color: {k['text']}; }}"
+                f"QTreeWidget#homeRenders::indicator {{ width: 16px; height: 16px; border-radius: 5px;"
+                f" background: {k['input']}; border: 1px solid {k['border_strong']}; }}"
+                f"QTreeWidget#homeRenders::indicator:checked {{ background: {k['accent']}; image: url({CHECK}); }}"
+                f"QTreeWidget#homeRenders::indicator:indeterminate {{ background: {k['selection']};"
+                f" border: 1px solid {k['accent']}; }}"
+                f"QHeaderView::section {{ background: {k['raised']}; color: {k['muted']}; border: none; padding: 6px; }}")
 
         def set_can_go_back(self, can):
             self.back_button.setVisible(bool(can))
+
+        def show_renders(self):
+            self.projects_page.hide(); self.renders.show()
+            self.renders.refresh()
+
+        def show_projects(self):
+            self.renders.hide(); self.projects_page.show()
+            self._lay_out()
+
+        def _show_total(self, size):
+            from renders import size_text
+            self.renders_button.setText('  Renders folder' + (f'  ·  {size_text(size)}' if size else ''))
 
         def refresh(self):
             for card in self.cards:
@@ -468,7 +503,9 @@ def _widgets():
             self._lay_out()
 
         def keyPressEvent(self, e):
-            if e.key() == Qt.Key.Key_Escape and self.back_button.isVisible():
+            if e.key() == Qt.Key.Key_Escape and not self.renders.isHidden():
+                self.show_projects()
+            elif e.key() == Qt.Key.Key_Escape and self.back_button.isVisible():
                 self.back_requested.emit()
             else:
                 super().keyPressEvent(e)

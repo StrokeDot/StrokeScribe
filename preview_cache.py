@@ -118,6 +118,10 @@ def default_folder():
     forced = os.environ.get('STROKESCRIBE_PREVIEW_CACHE')
     if forced:
         return Path(forced)
+    if os.environ.get('STROKESCRIBE_TEST_AUTODISCARD') == '1':
+        # automated tests never touch the owner's frames: opening the window clears this folder
+        from preflight import config_path
+        return config_path().parent / 'preview-cache'
     base = os.environ.get('LOCALAPPDATA') or os.path.join(Path.home(), '.cache')
     return Path(base) / 'StrokeScribe' / 'preview-cache'
 

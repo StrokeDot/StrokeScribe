@@ -270,6 +270,7 @@ class BatchExportDialog(QDialog):
         self.overall.setRange(0, len(self.paths)); self.overall.setValue(0)
         self.current = 0
         self.started = time.perf_counter()
+        import renders; renders.remember(self.destination)     # listed on Home > Renders folder
         self.worker = BatchWorker(self.paths, self.destination, self.settings, self.hand)
         self.worker.item_state.connect(self.on_state)
         self.worker.item_progress.connect(self.on_progress)

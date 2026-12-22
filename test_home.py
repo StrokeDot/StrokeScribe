@@ -137,6 +137,22 @@ class HomeTests(unittest.TestCase):
         card = [c for c in home.cards if not c.new and c.info['name'] == 'Old one'][0]
         self.assertIsNotNone(card.preview)
 
+    def test_renders_page_opens_and_escape_returns_to_the_projects(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        home = self.w.show_home()
+        home.renders_button.click(); self.app.processEvents()
+        self.assertTrue(home.renders.isVisible()); self.assertFalse(home.projects_page.isVisible())
+        QTest.keyClick(home, Qt.Key.Key_Escape)
+        self.assertTrue(home.projects_page.isVisible()); self.assertTrue(self.w.home_visible())
+
+    def test_ready_frames_are_not_deleted_while_pre_render_makes_them(self):
+        with mock.patch.object(self.w.segment_cache, 'clear_disk') as clear:
+            self.w._prerender_all = True
+            self.assertFalse(self.w.delete_ready_frames()); self.assertFalse(clear.called)
+            self.w._prerender_all = False
+            self.assertTrue(self.w.delete_ready_frames()); self.assertTrue(clear.called)
+
     def test_menu_has_home(self):
         texts = [a.text() for a in self.w.menus['file'].actions()]
         self.assertIn('Home', texts)
