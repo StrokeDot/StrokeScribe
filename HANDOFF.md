@@ -11,13 +11,15 @@ One living file. `handoffs/` is the archive (001–025, FEEDBACK files): open on
   "should be here also". Earlier: "StrokeScribe's image generator works badly, its editing logic most of all."
 - Create Image has no hello page and no example ideas ("let's remove it, and just focus in the create"): show where
   the picture will appear, a nice loading animation there, and say what Remix, Edit and Line art are.
+- "There was a smooth opener when you click engine and models, and also to close. I don't know why you removed that":
+  a redesign keeps the existing animations. VRAM measured as in OpenLab (peak per picture, plus a live meter).
 - Reports: "It's so confusing… I have no idea where we are." Short and plain: what is done, what to try.
 - Faster pre-render and export without losing quality; kept renders must survive closing the app.
 
 ## Current state
-- NOT PUSHED: 4639975, c38c9c6, d18cb83, f625662, ed91746 (exp73), e578576, 35b1b9a, 19a690c, 7edb72a, 660e7df + this file
+- NOT PUSHED: 4639975, c38c9c6, d18cb83, f625662, ed91746 (exp73), e578576, 35b1b9a, 19a690c, 7edb72a, 660e7df, 5ff7709, 42539fb + this file
   (branch proto/1.0.1-exp74). exp72 (e00b496) is pushed, not merged into the dev branch.
-- Live in this folder. Rollback: last look `git revert 660e7df`; the whole new window: revert 660e7df, then 19a690c; of all exp74: `git switch proto/1.0.1-exp73`.
+- Live in this folder. Rollback: slide and VRAM `git revert 42539fb`; the whole new window: revert 42539fb, 660e7df, then 19a690c; of all exp74: `git switch proto/1.0.1-exp73`.
 - Uncommitted, not from this session: AGENTS.md, CLAUDE.md (rules sync), "Mario Portrait 3.png" (never commit).
 
 ## Open: the owner tests or decides
@@ -64,6 +66,8 @@ One living file. `handoffs/` is the archive (001–025, FEEDBACK files): open on
   ai_workflows.py (recipes), ai_engine.py (engine).
 
 ## Last sessions
+- 2026-12-22 II, exp74 (4): panel slides again, VRAM meter. Security: nvml.dll loaded only from System32, read only.
+  Lesson: list the old window's animations before replacing it. No open item closed.
 - 2026-12-22 II, exp74 (3): hello page removed, picture place, modes explained, loading animation. Security: nothing
   new (look only). No open item closed.
 - 2026-12-22 II, exp74 (2): Create Image rebuilt after OpenLab, sound gone, queue, 2 models. Security: engine still
