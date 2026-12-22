@@ -61,6 +61,13 @@ def main():
         print(message,flush=True)
         log.write(message+'\n'); log.flush()
 
+    intro=None
+    def close_intro():
+        # Never leave the opening screen over an error message.
+        try:
+            if intro is not None: intro.close()
+        except Exception:
+            pass
     try:
         faulthandler.enable(file=log)
         faulthandler.dump_traceback_later(20,file=log)
@@ -71,11 +78,23 @@ def main():
         stage('Starting StrokeScribe...')
         from PySide6.QtWidgets import QApplication
         from PySide6.QtCore import QTimer
+        stage('Creating the Windows interface...')
+        app=QApplication(sys.argv); app.setStyle('Fusion')
+        # HENRY II 2026-12-22: opening screen like Scriptoria's; the program loads behind it.
+        if os.environ.get('STROKESCRIBE_STARTUP_TEST')!='1':
+            try:
+                import intro as intro_screen
+                intro=intro_screen.Intro('STROKESCRIBE', root/'assets'/'strokescribe_icon.png', '#6c4cf5')
+                intro.start()
+                def load():
+                    import app, engine
+                intro.wait(load)
+            except Exception:
+                traceback.print_exc(file=log); log.flush()
+                close_intro(); intro=None
         from app import Window
         from engine import import_svg
         t_imports = time.perf_counter()
-        stage('Creating the Windows interface...')
-        app=QApplication(sys.argv); app.setStyle('Fusion')
         stage('Loading controls...')
         window=Window()
         t_window = time.perf_counter()
@@ -95,6 +114,8 @@ def main():
                 # after the window is on the screen at its full size (the Opening card covers all of it)
                 QTimer.singleShot(400, lambda: window.home_open(str(reopen)))
         window.close_to_home=True       # exp.109: X in a project goes back to Home
+        if intro is not None:
+            QTimer.singleShot(60, intro.finish)
         def shown():
             # exp.130: how long starting took, in the user's log (to make it faster).
             try:
@@ -131,6 +152,7 @@ def main():
         result=app.exec()
         log.close(); sys.exit(result)
     except Exception:
+        close_intro()
         if sys.stderr is not None: traceback.print_exc()
         traceback.print_exc(file=log); log.flush()
         print('Startup failed. Details are saved in startup.log beside this launcher.',flush=True)
