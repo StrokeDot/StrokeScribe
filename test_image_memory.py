@@ -58,8 +58,8 @@ class JudgeTests(unittest.TestCase):
         used, total = resources.ram_used_gb()
         self.assertTrue(0 < used <= total)
         meter = stream.MemoryMeter('Normal memory (RAM)')
-        meter.set_reading(50., 64.); self.assertFalse(meter.tight()); self.assertIn('used', meter.words())
-        meter.set_reading(60., 64.); self.assertTrue(meter.tight()); self.assertIn('only 4.0 of 64 GB left', meter.words())
+        meter.set_reading(50., 64.); self.assertFalse(meter.tight()); self.assertEqual(meter.words(), '50.0 of 64 GB graphics')
+        meter.set_reading(60., 64.); self.assertTrue(meter.tight()); self.assertTrue(meter.words().endswith(', 4.0 left'))
         meter.resize(300, 44); meter.grab()
 
 

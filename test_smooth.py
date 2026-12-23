@@ -8,7 +8,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('STROKESCRIBE_TEST_AUTODISCARD', '1')
 from PySide6.QtCore import QObject
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QSplitter, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QLabel, QSplitter, QToolButton, QVBoxLayout, QWidget
 
 APP = QApplication.instance() or QApplication([])
 import create_image_stream as stream
@@ -106,6 +106,23 @@ class SmoothTests(unittest.TestCase):
         self.assertIsNone(smooth.fade(page), 'Off in the test harness')
 
 
+class HiddenWorkTests(unittest.TestCase):
+    """The owner: "this warning is very lagging": the preview behind it was making frames meanwhile."""
+    def test_idle_preview_frames_wait_while_another_window_is_open(self):
+        from unittest.mock import MagicMock
+        import app
+        w = MagicMock(); w._prerender_all = False; w._last_change = 0.
+        with patch.object(app, '_input_watch', return_value=MagicMock(last=0.)):
+            top = QDialog(); top.setModal(True); top.show(); APP.processEvents()
+            app.Window._prerender_tick(w)
+            w.prerender_step.assert_not_called(); w.prerender_timer.start.assert_called_once_with(400)
+            w._prerender_all = True; app.Window._prerender_tick(w)
+            w.prerender_step.assert_called_once()           # the Pre-render button goes on
+            top.close(); APP.processEvents()
+            w._prerender_all = False; app.Window._prerender_tick(w)
+            self.assertEqual(w.prerender_step.call_count, 2)
+
+
 class CreateImageTests(unittest.TestCase):
     tearDown = fixture.AILifecycleTests.tearDown
 
@@ -168,6 +185,40 @@ class CreateImageTests(unittest.TestCase):
             for _ in range(250): w.advance(.016)
             self.assertEqual(w.level, 23.)
             self.assertFalse(w.clock.isActive(), 'At rest it costs nothing')
+
+    def test_each_step_of_the_fold_is_drawn_once(self):
+        d = self.dialog; d.resize(1000, 560); APP.processEvents(); turn, size = self._refused(d)
+        with patch.object(smooth, 'ON', True), \
+                patch('ai_resources.quick_probe', return_value=dict(gpu_gb=9., ram_gb=14.)):
+            d.offer_smaller(size, None); d.on_failed('Not started')
+        w = turn.warning; w.clock.stop(); drawn = []; paint = stream.MemoryWarning.paintEvent
+        for _ in range(4): APP.processEvents()
+        with patch.object(stream.MemoryWarning, 'paintEvent', lambda self, e: (drawn.append(self.height()), paint(self, e))[1]):
+            steps = 0
+            while w.shown < .9:
+                before = w.height(); w.advance(.016); steps += w.height() != before
+                bar = d.stream.verticalScrollBar(); self.assertEqual(bar.value(), bar.maximum(), 'Followed in the same step')
+                for _ in range(3): APP.processEvents()
+        self.assertLessEqual(len(drawn), steps * 1.5 + 4, f'{len(drawn)} drawings for {steps} steps')
+
+    def test_memory_is_shown_in_every_mode(self):
+        d = self.dialog; d.resize(1180, 820)
+        d.measure_vram(((40., 64.), (9., 16.), dict(gpu_gb=7., ram_gb=24.)))
+        for task in ('generate', 'remix', 'edit', 'lineart'):
+            d.set_task(task); APP.processEvents()
+            self.assertTrue(d.vram_meter.isVisible() and d.ram_meter.isVisible(), task)
+        self.assertEqual(d.vram_meter.words(), '9.0 of 16 GB graphics'); self.assertEqual(d.ram_meter.words(), '40.0 of 64 GB RAM')
+        self.assertEqual(d.memory_strip.model.text(), 'No model loaded')
+        turn, _ = self._refused(d); d.measure_vram()
+        self.assertIn('loading', d.memory_strip.model.text()); self.assertFalse(d.unload_button.isHidden())
+        d.running_turn = None
+
+    def test_memory_is_read_beside_the_window(self):
+        import threading
+        d = self.dialog; who = []
+        with patch.object(d, '_look_at_memory', lambda: (who.append(threading.current_thread()), None)[1]):
+            self.assertTrue(pumped(lambda: len(who) > 1))
+        self.assertNotIn(threading.main_thread(), who)
 
     def test_stop_closes_the_place_and_shows_why(self):
         d = self.dialog; turn, _ = self._refused(d); tall = turn.picture.height()

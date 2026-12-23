@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import QEasingCurve, QPoint, QRect, Qt, QTimer, QVariantAnimation
+import time
+
+from PySide6.QtCore import QCoreApplication, QEasingCurve, QEvent, QPoint, QRect, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QPainter, QRegion
 from PySide6.QtWidgets import QWidget
 
@@ -21,11 +23,39 @@ FRAME_MS = 15                                 # 60 frames a second, the owner's 
 ANY_HEIGHT = 16777215
 
 
-def frames(owner, step):
-    """A clock that calls step 60 times a second while it is started."""
-    clock = QTimer(owner); clock.setTimerType(Qt.TimerType.PreciseTimer); clock.setInterval(FRAME_MS)
-    clock.timeout.connect(step)
-    return clock
+class _Clock(QTimer):
+    """Writes in the log how smooth a motion really was on this screen, so "it lags" can be looked up."""
+    def __init__(self, owner, step, name, ms):
+        super().__init__(owner)
+        self.name, self.step, self.times = name, step, []
+        self.setTimerType(Qt.TimerType.PreciseTimer); self.setInterval(ms); self.timeout.connect(self._tick)
+
+    def _tick(self):
+        self.times.append(time.perf_counter())
+        if len(self.times) > 40000:
+            del self.times[:20000]
+        self.step()
+
+    def start(self):
+        self.times = []; super().start()
+
+    def stop(self):
+        super().stop()
+        gaps = [b - a for a, b in zip(self.times, self.times[1:])]; self.times = []
+        if self.name and len(gaps) > 10:
+            import applog
+            applog.info(f'Motion, {self.name}: {len(gaps) / sum(gaps):.0f} frames a second, slowest {max(gaps) * 1000:.0f} ms, '
+                        f'{sum(g > .034 for g in gaps)} of {len(gaps)} late (over 34 ms)')
+
+
+def frames(owner, step, name='', ms=FRAME_MS):
+    """A clock that calls step 60 times a second (or more often: ms) while it is started; name: for the log."""
+    return _Clock(owner, step, name, ms)
+
+
+def settle():
+    """Put everything in its new place at once: a size that changes is then drawn once, never half moved."""
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest.value)
 
 
 def toward(value, goal, seconds, pace):
@@ -85,7 +115,10 @@ def _strip(widget, start, end, done):
     motion = widget._smooth_strip = QVariantAnimation(widget); motion.setDuration(SLIDE_MS)
     motion.setStartValue(float(start)); motion.setEndValue(float(end))
     motion.setEasingCurve(QEasingCurve.Type.InOutCubic)
-    motion.valueChanged.connect(lambda v: widget.setMaximumHeight(round(v)))
+
+    def step(value):
+        widget.setMaximumHeight(round(value)); settle()
+    motion.valueChanged.connect(step)
 
     def finish():
         widget._smooth_strip = None

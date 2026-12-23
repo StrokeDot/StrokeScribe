@@ -16,7 +16,7 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 from PySide6.QtWidgets import (
-    QComboBox, QHBoxLayout, QLabel, QLayout, QPushButton, QStyle,
+    QComboBox, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QStyle,
     QStyleOptionComboBox, QStylePainter, QVBoxLayout, QWidget,
 )
 
@@ -42,6 +42,8 @@ def style():
 QFrame#composer {{ background: {c['panel']}; border: 1px solid {c['border']}; border-radius: 24px; }}
 QFrame#composer QPlainTextEdit {{ background: transparent; border: 0px; font-size: 15px; padding: 2px; }}
 QFrame#setupBar {{ background: {c['panel']}; border: 1px solid {c['border']}; border-radius: 16px; }}
+QFrame#memoryStrip {{ background: {c['panel']}; border: 1px solid {c['border']}; border-radius: 14px; }}
+QLabel#cardName {{ font-size: 13px; font-weight: 600; }}
 QFrame#settingsPanel {{ background: {c['panel']}; border: 1px solid {c['border']}; border-radius: 16px; }}
 QScrollArea#stream, QWidget#streamBody, QWidget#settingsBody {{ background: transparent; border: 0px; }}
 QLabel#sectionName {{ font-size: 14px; font-weight: 600; padding-top: 8px; }}
@@ -220,7 +222,7 @@ class MemoryWarning(QWidget):
         self.said, self.before, self.swap = self.words(), None, 1.
         self.last = 0.
         self.setMaximumWidth(760); self.setFixedHeight(0); self.hide()
-        self.clock = smooth.frames(self, self._step)
+        self.clock = smooth.frames(self, self._step, 'memory warning', 8)      # it moves far: twice as fine
 
     def appear(self, name, place=None):
         """place: how the picture's place looked, to fold it into the card."""
@@ -243,7 +245,7 @@ class MemoryWarning(QWidget):
         self.shown = smooth.ease(self.age / self.OPEN)
         tall = round(self.start.height() + (self.TALL - self.start.height()) * self.shown)
         if tall != self.height():
-            self.setFixedHeight(tall)
+            self.setFixedHeight(tall); smooth.settle()
         if self.shown >= 1.:
             self.place = QPixmap()
         free = self.gpu + self.ram if self.age > self.OPEN * .6 else 0.
@@ -359,11 +361,11 @@ class MemoryWarning(QWidget):
 class MemoryMeter(QWidget):
     """How full the graphics card's memory, or the normal memory, is: live. Red with what is left under 10%."""
 
-    def __init__(self, name='Graphics memory (VRAM)'):
+    def __init__(self, name='Graphics memory (VRAM)', short='graphics'):
         super().__init__()
-        self.name = name
+        self.name, self.short = name, short
         self.used = self.total = self.bar = 0.
-        self.setFixedHeight(44)
+        self.setFixedHeight(26); self.setMinimumWidth(150); self.setMaximumWidth(260)
         self.setToolTip(f'{name} in use now, by all programs on this PC.')
         self.motion = QVariantAnimation(self); self.motion.setDuration(240)
         self.motion.setEasingCurve(QEasingCurve.Type.OutCubic); self.motion.valueChanged.connect(self._move)
@@ -377,9 +379,8 @@ class MemoryMeter(QWidget):
     def words(self):
         if not self.total:
             return 'measuring…'
-        if self.tight():
-            return f'only {self.total - self.used:.1f} of {self.total:.0f} GB left'
-        return f'{self.used:.1f} of {self.total:.0f} GB used'
+        text = f'{self.used:.1f} of {self.total:.0f} GB {self.short}'
+        return text + (f', {self.total - self.used:.1f} left' if self.tight() else '')
 
     def set_reading(self, used, total):
         if (round(used, 1), total) == (round(self.used, 1), self.total):
@@ -391,17 +392,39 @@ class MemoryMeter(QWidget):
 
     def paintEvent(self, event):
         c = theme.colors(); p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        line = QRectF(0, 0, self.width(), 24)
-        p.setPen(QColor(c['text'])); p.drawText(line, Qt.AlignmentFlag.AlignVCenter, self.name)
-        if self.tight():
-            p.setPen(QColor(c['bad']))
-        p.drawText(line, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-                   self.words())
-        track = QRectF(0, 29, self.width(), 8); p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(c['border_strong'])); p.drawRoundedRect(track, 4, 4)
+        track = QRectF(0, 1, self.width(), 5); p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(c['border_strong'])); p.drawRoundedRect(track, 2.5, 2.5)
         if self.total:
-            full = QRectF(track); full.setWidth(max(8., track.width() * min(1., self.bar)))
-            p.setBrush(QColor(c['bad']) if self.tight() else gradient(track)); p.drawRoundedRect(full, 4, 4)
+            full = QRectF(track); full.setWidth(max(5., track.width() * min(1., self.bar)))
+            p.setBrush(QColor(c['bad']) if self.tight() else gradient(track)); p.drawRoundedRect(full, 2.5, 2.5)
+        font = QFont(self.font()); font.setPixelSize(12); p.setFont(font)
+        p.setPen(QColor(c['bad'] if self.tight() else c['muted']))
+        p.drawText(QRectF(0, 9, self.width(), 17), Qt.AlignmentFlag.AlignVCenter, self.words())
+
+
+class MemoryStrip(QFrame):
+    """MindLab's memory display, lying down: the card, both memories, and the model that is in them."""
+
+    def __init__(self, card, unload_button):
+        super().__init__()
+        self.setObjectName('memoryStrip'); self.setMaximumWidth(1000); self.setFixedHeight(46)
+        row = QHBoxLayout(self); row.setContentsMargins(16, 4, 8, 4); row.setSpacing(18)
+        self.card = QLabel(card); self.card.setObjectName('cardName'); row.addWidget(self.card)
+        self.vram = MemoryMeter(); row.addWidget(self.vram, 1)
+        self.ram = MemoryMeter('Normal memory (RAM)', 'RAM'); row.addWidget(self.ram, 1)
+        row.addStretch(0)
+        self.model = QLabel(); self.model.setObjectName('small'); row.addWidget(self.model)
+        row.addWidget(unload_button)
+        self.show_model('', '')
+
+    def show_model(self, name, note):
+        text = f'{name}  ·  {note}' if name else 'No model loaded'
+        if text != self.model.text():
+            self.model.setText(text)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)               # the bars stay, the words give way
+        self.card.setVisible(self.width() >= 860); self.model.setVisible(self.width() >= 640)
 
 
 def shape_of(path):
@@ -457,7 +480,7 @@ class Picture(QWidget):
         age = time.monotonic() - self.since
         if not self.leaving.isNull():
             share = smooth.ease(age / .32)
-            self.setFixedHeight(round(self.leaving.height() / self.leaving.devicePixelRatio() * (1. - share)))
+            self.setFixedHeight(round(self.leaving.height() / self.leaving.devicePixelRatio() * (1. - share))); smooth.settle()
             if share >= 1.:
                 self.clock.stop(); self.leaving = QPixmap(); self.hide()
         else:

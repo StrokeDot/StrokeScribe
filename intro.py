@@ -11,6 +11,7 @@ Use:
     ... build and show the main window ...
     intro.finish()        # fades away over the main window
 """
+import math
 import threading
 import time
 
@@ -23,6 +24,8 @@ TEXT = QColor('#f5f5f7')
 WRITE_MS = 1000          # how long the pen takes to write the name
 FADE_MS = 280            # how long the screen takes to fade away
 LOGO_SIZE = 46
+GLOW = 0.07              # how strong the light behind the logo is (0 = none)
+GLOW_REACH = 110         # how far it reaches, in pixels
 LONGEST_WAIT = 2.0       # never wait longer than this for the writing itself
 
 
@@ -150,14 +153,16 @@ class Intro(QWidget):
         # the logo, the "pen", with a soft glow in the app's colour
         size = LOGO_SIZE
         logo_rect = QRectF(pen_x + 8, centre_y - size / 2, size, size)
-        glow = QRadialGradient(logo_rect.center(), 40)
+        # The owner: "too much brightness in the background of the logo … it doesn't blend well". Faint and
+        # wide, and it runs out like real light (a bell curve), so it has no edge on the dark screen.
+        glow = QRadialGradient(logo_rect.center(), GLOW_REACH)
         c = QColor(self.accent)
-        c.setAlpha(120)
-        glow.setColorAt(0, c)
-        c.setAlpha(0)
-        glow.setColorAt(1, c)
+        for i in range(13):
+            at = i / 12
+            c.setAlphaF(GLOW * (math.exp(-4.5 * at * at) - math.exp(-4.5)) / (1 - math.exp(-4.5)))
+            glow.setColorAt(at, c)
         p.setBrush(glow)
-        p.drawEllipse(logo_rect.center(), 40, 40)
+        p.drawEllipse(logo_rect.center(), GLOW_REACH, GLOW_REACH)
         if not self.logo.isNull():
             p.drawPixmap(logo_rect.topLeft(), self.logo)
         p.end()

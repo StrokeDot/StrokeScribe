@@ -9973,6 +9973,10 @@ class Window(SourceEditing,ArtworkWorkflow,QMainWindow):
         # behind a frame being made.
         if not self._prerender_all and time.perf_counter()-_input_watch().last<.8:
             self.prerender_timer.start(300); return
+        # exp.74 (the owner: "this warning is very lagging"): and while another window is open over
+        # this one. You are looking at that one, and every frame made here stopped it for 0.1-0.3 s.
+        if not self._prerender_all and QApplication.activeModalWidget() is not None:
+            self.prerender_timer.start(400); return
         started=time.perf_counter()
         self.prerender_step()
         spent=time.perf_counter()-started

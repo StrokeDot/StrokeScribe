@@ -375,6 +375,7 @@ class CreateImageDialog(QDialog):
 
     HENRY II (the owner: "recreate the UI from OpenLab here"): a stream of what you asked and what
     came of it, one box to type in, and everything technical in a panel that starts closed."""
+    memory_read = Signal(object)          # what was read beside the window: RAM, graphics, free
     unloaded = Signal(str)                # the engine is closed ('' or what went wrong)
 
     def __init__(self, parent=None, current_image=None, use_result=None, engine=None,
@@ -412,7 +413,8 @@ class CreateImageDialog(QDialog):
         self.melting.valueChanged.connect(lambda v: self.setWindowOpacity(float(v)))
         self.melting.finished.connect(self._melted)
         self.vram_timer = QTimer(self); self.vram_timer.setInterval(250)
-        self.vram_timer.timeout.connect(self.measure_vram)
+        self.vram_timer.timeout.connect(self._ask_memory)
+        self._asking = False; self.memory_read.connect(self._memory_answer)
 
         # The panels are siblings, never an overlay over generation controls.
         outer = QHBoxLayout(self)
@@ -430,12 +432,11 @@ class CreateImageDialog(QDialog):
         title = QLabel('Create Image'); title.setObjectName('dialogTitle')
         title.setStyleSheet('font-size: 18px; font-weight: 700;')
         header.addWidget(title, 1)
-        self.unload_button = QPushButton('Unload model'); self.unload_button.setObjectName('pill')
+        self.unload_button = QPushButton('Unload'); self.unload_button.setObjectName('pill')
         self.unload_button.setToolTip('Stop the AI now and free the memory its model uses. '
                                       'It loads again with your next picture.')
         self.unload_button.clicked.connect(self.unload_model); self.unload_button.hide()
         self.unloaded.connect(self.on_unloaded); self._unloading = False
-        header.addWidget(self.unload_button)
         self.new_chat_button = QPushButton('New chat'); self.new_chat_button.setObjectName('pill')
         self.new_chat_button.setToolTip('Clear this window. Your pictures stay in Library → Images.')
         self.new_chat_button.clicked.connect(self.new_chat)
@@ -541,6 +542,9 @@ class CreateImageDialog(QDialog):
         self.generate_button.clicked.connect(lambda checked=False: self.generate())
         row.addWidget(self.generate_button, 0, Qt.AlignmentFlag.AlignBottom)
         root.addLayout(self._centred(self.composer))
+        self.memory_strip = stream.MemoryStrip((self.hw.gpu or 'No NVIDIA card').replace('NVIDIA GeForce ', ''), self.unload_button)
+        self.vram_meter, self.ram_meter = self.memory_strip.vram, self.memory_strip.ram
+        root.addLayout(self._centred(self.memory_strip))
         self.status = QLabel(READY); self.status.setObjectName('small')
         self.status.setAlignment(Qt.AlignmentFlag.AlignCenter); self.status.setWordWrap(True)
         root.addWidget(self.status)
@@ -552,7 +556,7 @@ class CreateImageDialog(QDialog):
         self.finished.connect(self.release_ai_memory_on_close)
 
         self.work = dict(percent=-1, text='', started=0.)
-        self.work_timer = smooth.frames(self, self.paint_working)
+        self.work_timer = smooth.frames(self, self.paint_working, 'making a picture')
         from image_generator_updates import UpdatePanel
         self.updates_panel = UpdatePanel(self)
         self.updates_panel.hide()
@@ -621,8 +625,6 @@ class CreateImageDialog(QDialog):
         box.addWidget(self.seed)
         self.new_seed = QCheckBox('New seed each time'); self.new_seed.setChecked(True); box.addWidget(self.new_seed)
         section('Memory')
-        self.vram_meter = stream.MemoryMeter(); box.addWidget(self.vram_meter)
-        self.ram_meter = stream.MemoryMeter('Normal memory (RAM)'); box.addWidget(self.ram_meter)
         box.addWidget(self.resources)
         self.release_ai_memory = QCheckBox('Release AI memory on close')
         self.release_ai_memory.setChecked(bool(self.settings['release_ai_memory_on_close']))
@@ -716,20 +718,44 @@ class CreateImageDialog(QDialog):
         return QVariantAnimation.State.Running in (self.settings_motion.state(), self.drawer_motion.state())
 
     # ------------------------------------------------------------ graphics memory (HENRY II)
-    def measure_vram(self):
-        """Four times a second, only while a picture is made or the panel is open."""
+    @staticmethod
+    def _look_at_memory():
+        return ai_resources.ram_used_gb(), ai_resources.gpu_used_gb(), ai_resources.quick_probe()
+
+    def _ask_memory(self):
+        """Read beside the window: a graphics driver that is busy never holds up what you see."""
+        if self._asking:
+            return
+        self._asking = True
+        import threading
+
+        def job():
+            try:
+                found = self._look_at_memory()
+            except Exception:
+                found = None
+            try:
+                self.memory_read.emit(found)
+            except RuntimeError:
+                pass                       # the window is gone
+        threading.Thread(target=job, daemon=True).start()
+
+    def _memory_answer(self, found):
+        self._asking = False
+        if found is not None and self.vram_timer.isActive():
+            self.measure_vram(found)
+
+    def measure_vram(self, found=None):
+        """Four times a second, in every mode, as in MindLab."""
+        ram, reading, free = found or self._look_at_memory()
         self.show_unload()
         last = self.turns[-1] if self.turns else None
         if last is not None and last.lack is not None and last.warning.isVisible():
-            self.show_lack(last)
+            self.show_lack(last, free)
         turn = self.running_turn
-        if turn is None and not self._settings_open:
-            return
-        ram = ai_resources.ram_used_gb()
         self.ram_meter.setVisible(ram is not None)
         if ram is not None:
             self.ram_meter.set_reading(*ram)
-        reading = ai_resources.gpu_used_gb()
         self.vram_meter.setVisible(reading is not None)
         if reading is None:
             return
@@ -1006,7 +1032,12 @@ class CreateImageDialog(QDialog):
         held = bool(getattr(self.engine, 'loaded_model', '')) and self.engine.running()
         self.unload_button.setVisible(self._unloading or self.running_turn is not None or held)
         self.unload_button.setEnabled(not self._unloading)
-        self.unload_button.setText('Unloading…' if self._unloading else 'Unload model')
+        self.unload_button.setText('Unloading…' if self._unloading else 'Unload')
+        key = getattr(self.engine, 'loaded_model', '') if held else ''
+        coming = self.running_turn.request['model'] if self.running_turn is not None else ''
+        model = ai_models.BY_ID.get(key.split('/')[0]) or ai_models.BY_ID.get(coming)
+        ready = model is not None and key.split('/')[0] == model.id
+        self.memory_strip.show_model(model.name if model else '', 'in memory' if ready else 'loading')
 
     def unload_model(self):
         """Stop everything and close the engine: all its memory is free at once."""
@@ -1398,9 +1429,9 @@ class CreateImageDialog(QDialog):
             turn.smaller, turn.lack = choice, size  # the warning and the button appear with the reason
             self.show_lack(turn)
 
-    def show_lack(self, turn):
+    def show_lack(self, turn, free=None):
         """The warning follows the memory while you close programs; nothing starts by itself."""
-        free = ai_resources.quick_probe()
+        free = free or ai_resources.quick_probe()
         if free['gpu_gb'] is None or free['ram_gb'] is None:
             return
         on = self.engine.running()
