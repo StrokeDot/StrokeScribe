@@ -2687,6 +2687,7 @@ def build_rails(w, tabs, inspector):
     from PySide6.QtWidgets import QToolButton
     from PySide6.QtCore import QSize
     from ui_icons import icon
+    import smooth
     layout = w.sidebar_layout
 
     def rail_frame():
@@ -2752,6 +2753,8 @@ def build_rails(w, tabs, inspector):
         if toggle and layout.expanded['inspector'] and tabs.currentIndex() == index:
             layout.set_expanded('inspector', False)
         else:
+            if tabs.currentIndex() != index:
+                smooth.fade(tabs)
             tabs.setCurrentIndex(index)
             layout.set_expanded('inspector', True)
         sync()
@@ -2761,6 +2764,8 @@ def build_rails(w, tabs, inspector):
         if toggle and layout.expanded['source'] and w.left_tabs.currentIndex() == index:
             layout.set_expanded('source', False)
         else:
+            if w.left_tabs.currentIndex() != index:
+                smooth.fade(w.left_tabs)
             w.left_tabs.setCurrentIndex(index)
             layout.set_expanded('source', True)
         sync()

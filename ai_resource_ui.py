@@ -2,6 +2,7 @@
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QFrame,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QDialog,QFormLayout,QDoubleSpinBox,QCheckBox,QDialogButtonBox
 from ai_resources import limits,describe
+import smooth
 
 class ResourcePanel(QFrame):
     proceed_requested=Signal()
@@ -25,9 +26,9 @@ class ResourcePanel(QFrame):
     def show_metrics(self,metrics):
         self.readout.setText(describe(metrics))
     def warn(self,message):
-        self.message.setText(message);self.warning.show()
+        self.message.setText(message);smooth.unfold(self.warning)
     def clear_warning(self):
-        self.warning.hide()
+        smooth.fold(self.warning)
     def edit_limits(self):
         dialog=QDialog(self);dialog.setWindowTitle('AI resource warning limits')
         form=QFormLayout(dialog)

@@ -125,7 +125,9 @@ class UpdatePanel(QFrame):
         self.setFixedWidth(400)
         self.setAccessibleName("Image Generator Updates")
         self.setStyleSheet(self.panel_style())
-        root = QVBoxLayout(self)
+        # The content keeps its full width while the panel slides, so no text wraps again on the way.
+        self.sheet = QWidget(self); self.sheet.setObjectName("updatesSheet")
+        root = QVBoxLayout(self.sheet)
         root.setContentsMargins(14, 15, 14, 12)
         root.setSpacing(10)
         head = QHBoxLayout()
@@ -156,6 +158,10 @@ class UpdatePanel(QFrame):
         self.cancel_button.clicked.connect(self.cancel_requested.emit)
         root.addWidget(self.cancel_button)
         self.set_items(self.items)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.sheet.setGeometry(0, 0, max(400, self.width()), self.height())
 
     def set_items(self, items):
         self.items = tuple(items)
@@ -198,6 +204,7 @@ class UpdatePanel(QFrame):
     def panel_style():
         c = theme.colors()
         return f"""
+QWidget#updatesSheet {{ background:transparent; }}
 QFrame#imageUpdatesPanel {{ background:{c['window']}; border:1px solid {c['border_strong']}; border-radius:12px; }}
 QLabel#updateTitle {{ font-size:15px; font-weight:700; }}
 QLabel#updateSection {{ font-size:13px; font-weight:700; }}

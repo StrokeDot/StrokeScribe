@@ -58,7 +58,16 @@ def gpu_available_gb():
 _nvml=None                 # None: not tried yet, False: not there
 
 def gpu_used_gb():
-    """HENRY II: (used, total) graphics memory of the whole card now, or None.
+    """HENRY II: (used, total) graphics memory of the whole card now, or None."""
+    memory=_card_memory()
+    return (memory.used/1024**3,memory.total/1024**3) if memory else None
+
+def gpu_free_gb():
+    memory=_card_memory()
+    return memory.free/1024**3 if memory else None
+
+def _card_memory():
+    """The driver's own reading of the card, or None.
 
     Asked straight from the NVIDIA driver's own library: under a millisecond and no program is
     started, so it can be read while a picture is being made."""
@@ -79,7 +88,7 @@ def gpu_used_gb():
         card,memory=ctypes.c_void_p(),Memory(version=ctypes.sizeof(Memory)|2<<24)
         if _nvml.nvmlDeviceGetHandleByIndex_v2(ctypes.c_uint(int(visible)),ctypes.byref(card)):return None
         if _nvml.nvmlDeviceGetMemoryInfo_v2(card,ctypes.byref(memory)) or not 0<memory.used<=memory.total:return None
-        return memory.used/1024**3,memory.total/1024**3
+        return memory
     except (OSError,AttributeError,ValueError):
         _nvml=False
         return None
@@ -105,13 +114,21 @@ def judge(size,metrics,engine_running=False):
     if spill>0 and spill>ram-KEEP_RAM:return 'no'
     return 'fits' if size['core']+ROOM<=vram else 'slow'
 
+def needed(size,metrics,engine_running=False):
+    """How much must be free in all, graphics and normal memory together, before it may start."""
+    return size['total']+(0. if engine_running else ENGINE_RAM)+min(WORK,max(0.,metrics['gpu_gb']))+KEEP_RAM
+
+def quick_probe():
+    """Like probe(), but under a millisecond (no program is started): for a live display."""
+    return dict(ram_gb=ram_available_gb(),gpu_gb=gpu_free_gb())
+
 def explain(verdict,size,metrics,engine_running=False):
     if verdict=='fits':return ''
     vram,ram=metrics['gpu_gb'],metrics['ram_gb']
     if verdict=='slow':
         return (f"Slower this time: only {vram:.0f} GB of graphics memory is free, "
                 f"so part of {size['name']} runs in normal memory.")
-    need=size['total']+(0. if engine_running else ENGINE_RAM)+min(WORK,vram)+KEEP_RAM
+    need=needed(size,metrics,engine_running)
     return (f"Not started, to protect your PC: {size['name']} needs about {need:.0f} GB of free memory in total, "
             f"with some left for Windows, and {vram+ram:.0f} GB is free now ({vram:.0f} GB graphics, {ram:.0f} GB "
             "normal). Close a heavy program (Blender, for example), or use a smaller model.")

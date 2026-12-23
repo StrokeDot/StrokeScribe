@@ -202,6 +202,113 @@ class SlideBox(QWidget):
         self.panel.setGeometry(0, 0, self.full, self.height())
 
 
+class MemoryWarning(QWidget):
+    """Why a picture did not start: what it needs against what is free, live. It opens smoothly, its sign
+    beats three times, and it turns green when there is room. What to close is up to the owner."""
+    TALL = 136
+
+    def __init__(self):
+        super().__init__()
+        self.name, self.need, self.gpu, self.ram = '', 1., 0., 0.
+        self.verdict, self.live = 'no', False
+        self.shown = self.beat = self.level = self.green = 0.
+        self.setMaximumWidth(760); self.setFixedHeight(0); self.hide()
+
+        def motion(ms, curve, step):
+            m = QVariantAnimation(self); m.setDuration(ms); m.setEasingCurve(curve)
+            m.valueChanged.connect(step); return m
+        self.opening = motion(320, QEasingCurve.Type.InOutCubic, self._open)
+        self.beating = motion(2100, QEasingCurve.Type.Linear, lambda v: self._set('beat', v))
+        self.filling = motion(500, QEasingCurve.Type.OutCubic, lambda v: self._set('level', v))
+        self.greening = motion(400, QEasingCurve.Type.InOutCubic, lambda v: self._set('green', v))
+        self.opening.finished.connect(lambda: self._run(self.beating, 0., 3.))
+
+    def _set(self, name, value):
+        setattr(self, name, float(value)); self.update()
+
+    def _open(self, value):
+        self.shown = float(value); self.setFixedHeight(round(self.TALL * self.shown)); self.update()
+
+    @staticmethod
+    def _run(m, start, end):
+        m.stop(); m.setStartValue(float(start)); m.setEndValue(float(end)); m.start()
+
+    def appear(self, name):
+        self.name, self.live = name, True
+        self.show(); self._run(self.opening, 0., 1.)
+
+    def fits(self):
+        return self.verdict != 'no'
+
+    def set_reading(self, need, gpu, ram, verdict):
+        """What it needs in all and what is free now, in GB; verdict as in ai_resources.judge."""
+        before = self.gpu + self.ram
+        changed = (verdict != 'no') != self.fits()
+        self.need, self.gpu, self.ram, self.verdict = need, gpu, ram, verdict
+        if abs(gpu + ram - before) >= .05:
+            self._run(self.filling, self.level, gpu + ram)
+        if changed:
+            self._run(self.greening, self.green, 1. if self.fits() else 0.)
+        self.setAccessibleName(' '.join(self.words())); self.update()
+
+    def words(self):
+        if self.verdict == 'no':
+            return (f'Not enough free memory for {self.name}',
+                    'Not started, to protect your PC. Close a program to make room, or use a smaller model.')
+        return (f'There is room for {self.name} now',
+                'Press Again to make it.' + (' Part of it runs in normal memory: slower.' if self.verdict == 'slow' else ''))
+
+    def paintEvent(self, event):
+        c = theme.colors(); p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setOpacity(self.shown)
+        p.translate(0, (self.shown - 1.) * 14)
+        amber, good = QColor(c['hold']), QColor(c['good'])
+        mix = lambda a, b: round(a + (b - a) * self.green)
+        tone = QColor(mix(amber.red(), good.red()), mix(amber.green(), good.green()), mix(amber.blue(), good.blue()))
+        box = QRectF(1, 1, self.width() - 2, self.TALL - 2)
+        edge = QColor(tone); edge.setAlpha(150)
+        p.setPen(QPen(edge, 1.2)); p.setBrush(QColor(c['raised'])); p.drawRoundedRect(box, 14, 14)
+        # The sign: a triangle that beats, or a tick when there is room.
+        swell = abs(math.sin(self.beat * math.pi)) if self.beat < 3. else 0.
+        p.save(); p.translate(38, 40)
+        if swell and not self.fits():
+            halo = QColor(tone); halo.setAlpha(round(60 * swell))
+            p.setPen(Qt.PenStyle.NoPen); p.setBrush(halo); p.drawEllipse(QPointF(0, 0), 17 + 7 * swell, 17 + 7 * swell)
+        p.scale(1. + .08 * swell, 1. + .08 * swell)
+        sign = QPainterPath()
+        if self.fits():
+            sign.addEllipse(QPointF(0, 0), 14, 14)
+        else:
+            sign.moveTo(0, -14); sign.lineTo(15, 12); sign.lineTo(-15, 12); sign.closeSubpath()
+        join = Qt.PenJoinStyle.RoundJoin
+        p.setPen(QPen(tone, 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, join)); p.setBrush(tone); p.drawPath(sign)
+        p.setPen(QPen(QColor(c['raised']), 2.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, join))
+        if self.fits():
+            p.drawPolyline([QPointF(-6, 0), QPointF(-2, 5), QPointF(7, -5)])
+        else:
+            p.drawLine(QPointF(0, -5), QPointF(0, 3)); p.drawPoint(QPointF(0, 8.5))
+        p.restore()
+        left, wide = 72., self.width() - 72. - 20.
+
+        def say(text, y, tall, pixels, colour, bold=False, flags=Qt.AlignmentFlag.AlignLeft):
+            font = QFont(self.font()); font.setPixelSize(pixels)
+            font.setWeight(QFont.Weight.DemiBold if bold else QFont.Weight.Normal)
+            p.setFont(font); p.setPen(QColor(colour))
+            p.drawText(QRectF(left, y, wide, tall), flags | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, text)
+        title, body = self.words()
+        say(title, 14, 22, 15, c['text'], True)
+        say(body, 37, 36, 13, c['muted'])
+        # One bar: what is free now, and a mark where it has to reach.
+        track = QRectF(left, 84, wide, 10); full = max(self.need * 1.2, self.gpu + self.ram, .1)
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(c['border_strong'])); p.drawRoundedRect(track, 5, 5)
+        fill = QRectF(track); fill.setWidth(max(10., track.width() * min(1., self.level / full)))
+        p.setBrush(tone); p.drawRoundedRect(fill, 5, 5)
+        at = track.left() + track.width() * min(1., self.need / full)
+        p.setPen(QPen(QColor(c['text']), 2)); p.drawLine(QPointF(at, 79), QPointF(at, 99))
+        say(f'Free now: {self.level:.0f} GB ({self.gpu:.0f} graphics, {self.ram:.0f} normal)', 104, 20, 12, c['text'])
+        say(f'Needs {self.need:.0f} GB', 104, 20, 12, c['muted'], flags=Qt.AlignmentFlag.AlignRight)
+
+
 class MemoryMeter(QWidget):
     """How full the graphics card's memory, or the normal memory, is: live. Red with what is left under 10%."""
 
@@ -456,6 +563,8 @@ class Turn(QWidget):
         self.problem.setTextFormat(Qt.TextFormat.PlainText)
         self.problem.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         box.addWidget(self.problem)
+        self.lack = None                     # what it needed, when there was not enough memory
+        self.warning = MemoryWarning(); box.addWidget(self.warning)
         self.meta = QLabel(); self.meta.setObjectName('small')
         self.meta.setToolTip('Peak VRAM: the most graphics memory in use on this PC while it was made.'); self.meta.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.meta.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -480,7 +589,7 @@ class Turn(QWidget):
 
     def show_state(self):
         done, live = self.state == 'done', self.state in ('queued', 'running')
-        self.picture.setVisible(done or live); self.problem.setVisible(self.state == 'error')
+        self.picture.setVisible(done or live); self.problem.setVisible(self.state == 'error' and self.lack is None)
         self.meta.setVisible(done); self.stop_button.setVisible(live)
         for b in (self.use_button, self.keep_button, self.save_button):
             b.setVisible(done)
@@ -511,6 +620,8 @@ class Turn(QWidget):
 
     def fail(self, message):
         self.state = 'error'; self.problem.setText(message); self.show_state()
+        if self.lack is not None and self.warning.isHidden():
+            self.warning.appear(self.lack['name'])
 
     def fit(self, width, height, quick=False):
         self.picture.fit(width, height, quick)

@@ -28,6 +28,7 @@ import ai_models
 import ai_resources
 import create_image_stream as stream
 import model_updates_live
+import smooth
 import theme
 from ai_workflows import LINE_ART_PROMPT, MAX_IMAGES, SIZES, build, input_name
 
@@ -103,7 +104,7 @@ class AIWorker(QThread):
     resource_status = Signal(object)
     resource_warning = Signal(str)
     memory_note = Signal(str)          # it runs, but slower: why
-    no_room = Signal(object)           # refused: a smaller choice that fits, or None
+    no_room = Signal(object, object)   # refused: its size, and a smaller choice that fits or None
 
     def __init__(self, job, **kw):
         super().__init__()
@@ -190,7 +191,7 @@ class AIWorker(QThread):
         if text:
             engine.record(text)
         if verdict == 'no':
-            self.no_room.emit(ai_resources.smaller(size, options, free, running))
+            self.no_room.emit(size, ai_resources.smaller(size, options, free, running))
             raise RuntimeError(text)
         self.memory_note.emit(text)
 
@@ -400,6 +401,11 @@ class CreateImageDialog(QDialog):
         self.fit_timer.timeout.connect(self._fit_turns)
         self.warm_timer = QTimer(self); self.warm_timer.setSingleShot(True)
         self.warm_timer.timeout.connect(self.warm_engine)
+        self._leaving = False; self._after_melt = None
+        self.melting = QVariantAnimation(self); self.melting.setDuration(smooth.FADE_MS)
+        self.melting.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self.melting.valueChanged.connect(lambda v: self.setWindowOpacity(float(v)))
+        self.melting.finished.connect(self._melted)
         self.vram_timer = QTimer(self); self.vram_timer.setInterval(250)
         self.vram_timer.timeout.connect(self.measure_vram)
 
@@ -496,7 +502,7 @@ class CreateImageDialog(QDialog):
         self.prompt.textChanged.connect(self._prompt_changed)
         box.addWidget(self.prompt)
         row = QHBoxLayout(); row.setSpacing(8); box.addLayout(row)
-        tools = QWidget(); flow = stream.FlowLayout(tools)
+        tools = self.tools = QWidget(); flow = stream.FlowLayout(tools); self._tools_from = None
         self.add_button = QPushButton('+'); self.add_button.setObjectName('pill')
         self.add_button.setFixedWidth(40); self.add_button.setAccessibleName('Add an image')
         self.add_button.setToolTip('Add an image. You can also paste one (Ctrl+V) or drop it on this window.')
@@ -655,6 +661,7 @@ class CreateImageDialog(QDialog):
         self._settings_open = bool(opened)
         if not opened and not self.settings_box.isVisibleTo(self):
             return
+        self._tools_from = None
         self.settings_motion.stop()          # turned round halfway, it goes on from where it is
         self.settings_box.show()
         self.settings_motion.setStartValue(self.settings_box.width())
@@ -663,10 +670,33 @@ class CreateImageDialog(QDialog):
         self.measure_vram()
 
     def _slide_settings(self, value):
-        self.settings_box.setFixedWidth(round(value)); self._fit_gap()
+        self._slide(self.settings_box, value, self.settings_motion)
 
     def _slide_updates(self, value):
-        self.updates_panel.setFixedWidth(round(value)); self._fit_gap()
+        self._slide(self.updates_panel, value, self.drawer_motion)
+
+    def _slide(self, box, value, motion):
+        """One step of a panel: the space, the typing box and the picture all move in this same frame."""
+        box.setFixedWidth(round(value)); self._fit_gap()
+        self.tools.setFixedHeight(self._tools_height(motion))
+        self.layout().activate(); self.main_panel.layout().activate()
+        self._fit_turns()
+
+    def _tools_height(self, motion):
+        """The buttons may need a second row when it is narrower: that row opens along with the panel."""
+        now, start, end = (float(v) for v in (motion.currentValue(), motion.startValue(), motion.endValue()))
+        if self._tools_from is None:
+            self._tools_from = self.tools.height()
+        flow = self.tools.layout()
+        gap = round(14 * min(1., end / 360)) - self.panel_gap.width()
+        after = flow.heightForWidth(max(90, self.tools.width() - round(end - now) - gap))
+        share = (now - start) / (end - start) if end != start else 1.
+        return max(30, round(self._tools_from + (after - self._tools_from) * min(1., max(0., share))))
+
+    def _free_tools(self):
+        if not self._sliding():
+            self._tools_from = None
+            self.tools.setMinimumHeight(0); self.tools.setMaximumHeight(smooth.ANY_HEIGHT)
 
     def _fit_gap(self):
         """The space beside the panels grows with them, so nothing jumps at the start or end."""
@@ -677,7 +707,7 @@ class CreateImageDialog(QDialog):
         if not self._settings_open:
             self.settings_box.hide()
             self.prompt.setFocus()
-        self._fit_gap(); self._fit_turns()
+        self._fit_gap(); self._free_tools(); self._fit_turns()
 
     def _sliding(self):
         return QVariantAnimation.State.Running in (self.settings_motion.state(), self.drawer_motion.state())
@@ -686,6 +716,9 @@ class CreateImageDialog(QDialog):
     def measure_vram(self):
         """Four times a second, only while a picture is made or the panel is open."""
         self.show_unload()
+        last = self.turns[-1] if self.turns else None
+        if last is not None and last.lack is not None and last.warning.isVisible():
+            self.show_lack(last)
         turn = self.running_turn
         if turn is None and not self._settings_open:
             return
@@ -830,7 +863,7 @@ class CreateImageDialog(QDialog):
             self.updates_panel.show_feedback('Selected the model in the main controls.')
 
     def _animate_drawer(self, opening):
-        self.drawer_motion.stop()
+        self.drawer_motion.stop(); self._tools_from = None
         width = self.updates_panel.width() if self.updates_panel.isVisible() else 0
         self._drawer_open = opening
         self.check_updates_button.setChecked(opening)
@@ -844,7 +877,7 @@ class CreateImageDialog(QDialog):
         if not self._drawer_open:
             self.updates_panel.hide()
             self.prompt.setFocus()
-        self._fit_gap(); self._fit_turns()
+        self._fit_gap(); self._free_tools(); self._fit_turns()
 
     def close_updates(self):
         self._animate_drawer(False)
@@ -885,10 +918,31 @@ class CreateImageDialog(QDialog):
         # All real dismissal routes share the same native QThread safeguard.
         if self._workers_busy(cancel=True):
             return
+        if self._leaving:
+            return
         self._dialog_exiting = True
         self._rescan_after_update = False
-        self._prepare_exit_ui()
-        super().done(result)
+
+        def leave():
+            self._leaving = False
+            self._prepare_exit_ui()
+            QDialog.done(self, result)
+        if not smooth.ON or not self.isVisible():
+            leave(); return
+        self._leaving = True
+        self._melt(0., leave)
+
+    def _melt(self, target, then=None):
+        """The window comes and goes softly instead of popping."""
+        self.melting.stop()
+        self._after_melt = then
+        self.melting.setStartValue(self.windowOpacity()); self.melting.setEndValue(target)
+        self.melting.start()
+
+    def _melted(self):
+        then, self._after_melt = self._after_melt, None
+        if then is not None:
+            then()
 
     def _prepare_exit_ui(self):
         self.drawer_motion.stop()
@@ -905,6 +959,9 @@ class CreateImageDialog(QDialog):
 
     def showEvent(self, event):
         self._dialog_exiting = False
+        if smooth.ON and not event.spontaneous():      # not when it only comes back from the taskbar
+            self.setWindowOpacity(0.)
+            QTimer.singleShot(0, self, lambda: self._melt(1.))   # after its first complete picture
         super().showEvent(event)
         self.fit_timer.start(); self.warm_timer.start(); self.vram_timer.start()
 
@@ -1063,6 +1120,8 @@ class CreateImageDialog(QDialog):
         group = lambda task: 'lineart' if task == 'lineart' else 'words'
         if self.task is not None:
             self.prompts[group(self.task)] = self.prompt.toPlainText()
+        if self.task not in (None, key):
+            smooth.fade(self.main_panel, keep=[self.task_switch])
         moved = self.task is None or group(self.task) != group(key)
         self.task = key
         self.task_switch.choose(key)
@@ -1330,9 +1389,20 @@ class CreateImageDialog(QDialog):
         if text and self.running_turn is not None:
             self.status.setText(text)
 
-    def offer_smaller(self, choice):
-        if self.running_turn is not None:
-            self.running_turn.smaller = choice      # its button appears with the reason
+    def offer_smaller(self, size, choice):
+        turn = self.running_turn
+        if turn is not None:
+            turn.smaller, turn.lack = choice, size  # the warning and the button appear with the reason
+            self.show_lack(turn)
+
+    def show_lack(self, turn):
+        """The warning follows the memory while you close programs; nothing starts by itself."""
+        free = ai_resources.quick_probe()
+        if free['gpu_gb'] is None or free['ram_gb'] is None:
+            return
+        on = self.engine.running()
+        turn.warning.set_reading(ai_resources.needed(turn.lack, free, on), free['gpu_gb'], free['ram_gb'],
+                                 ai_resources.judge(turn.lack, free, on))
 
     def _size_of(self, model, variant):
         """What a model needs in memory, in GiB, from its files."""
@@ -1696,6 +1766,9 @@ class CreateImageDialog(QDialog):
     def closeEvent(self, event):
         if self._workers_busy(cancel=True):
             event.ignore()
+            return
+        if smooth.ON and event.spontaneous() and self.isVisible():      # the X: fade out, then close
+            event.ignore(); self.done(QDialog.DialogCode.Rejected)
             return
         # QDialog.closeEvent calls reject(). Title-bar Close dismisses the full
         # window; Escape alone first closes the updates drawer.

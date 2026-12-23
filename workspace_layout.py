@@ -18,7 +18,7 @@ MIN_SOURCE, MAX_SOURCE = 225, 460
 MIN_INSPECTOR, MAX_INSPECTOR = 270, 480
 DEFAULT_SOURCE, DEFAULT_INSPECTOR = 290, 330
 LAYOUT_VERSION = 2            # 2: panels closed until a rail icon is clicked
-SLIDE_MS = 200
+SLIDE_MS = 250
 
 
 def headless(platform=None):
@@ -80,6 +80,7 @@ class SidebarController(QObject):
             self.expanded = {side: False for side in self.panels}
         self.animate = not headless()
         self._slide = None
+        self._frozen = {}             # panels held at their width while they slide
         self._adjusting = True
         for side, button in self.buttons.items():
             button.setCheckable(True)
@@ -127,13 +128,6 @@ class SidebarController(QObject):
     def _resize(self):
         self.splitter.setSizes(self._target())
 
-    def _finish_slide(self):
-        """Jump to the end of a running slide (a new click wins over the old one)."""
-        slide, self._slide = self._slide, None
-        if slide is not None:
-            slide.stop()
-            slide.finished.emit()
-
     def _freeze(self, panel, width):
         """Hold the panel's contents at their open width while it slides.
 
@@ -169,50 +163,62 @@ class SidebarController(QObject):
         panel.setMinimumWidth(saved['minimum'])
 
     def _slide_to(self, side, expanded):
-        """Animate the splitter from its current sizes to the new layout."""
+        """Animate the splitter from its current sizes to the new layout.
+
+        HENRY II: a click during a slide goes on from where everything is now, on both
+        sides; nothing jumps to the end of the old slide first."""
         panel = self.panels[side]
         index = 0 if side == 'source' else 2
         start = list(self.splitter.sizes())
-        width = self.widths[side] if expanded else max(start[index], 1)
-        saved = self._freeze(panel, width)
-        if expanded:
-            panel.setVisible(True)
-            start[index] = 0
-            self._adjusting = True
-            try:
-                self.splitter.setSizes(start)
-            finally:
-                self._adjusting = False
+        slide, self._slide = self._slide, None
+        if slide is not None:
+            slide.stop(); slide.deleteLater()
+        if side not in self._frozen:
+            self._frozen[side] = self._freeze(panel, self.widths[side] if expanded else max(start[index], 1))
+            if expanded:
+                start[index] = 0
+                self._set_sizes(start, show=panel)
         end = self._target()
         slide = QVariantAnimation(self)
         slide.setDuration(SLIDE_MS)
         slide.setStartValue(0.0)
         slide.setEndValue(1.0)
-        slide.setEasingCurve(QEasingCurve.Type.OutCubic if expanded else QEasingCurve.Type.InOutCubic)
+        slide.setEasingCurve(QEasingCurve.Type.InOutCubic)      # starts and stops gently, both ways
 
         def step(t):
-            t = float(t)
-            self._adjusting = True
-            try:
-                self.splitter.setSizes([round(a + (b - a) * t) for a, b in zip(start, end)])
-            finally:
-                self._adjusting = False
+            if self._slide is slide:
+                self._set_sizes([round(a + (b - a) * float(t)) for a, b in zip(start, end)])
 
         def done():
-            if self._slide is slide:
-                self._slide = None
+            if self._slide is not slide:
+                return
+            self._slide = None
             self._adjusting = True
+            self.splitter.setUpdatesEnabled(False)       # one picture of the end, no half-done ones
             try:
-                panel.setVisible(self.expanded[side])
-                self._thaw(panel, saved)
+                for name, saved in self._frozen.items():
+                    self.panels[name].setVisible(self.expanded[name])
+                    self._thaw(self.panels[name], saved)
+                self._frozen = {}
                 self._resize()
             finally:
+                self.splitter.setUpdatesEnabled(True)
                 self._adjusting = False
+            slide.deleteLater()
 
         slide.valueChanged.connect(step)
         slide.finished.connect(done)
         self._slide = slide
         slide.start()
+
+    def _set_sizes(self, sizes, show=None):
+        self._adjusting = True
+        try:
+            if show is not None:
+                show.setVisible(True)
+            self.splitter.setSizes(sizes)
+        finally:
+            self._adjusting = False
 
     def set_expanded(self, side, expanded):
         if side not in self.panels:
@@ -221,8 +227,7 @@ class SidebarController(QObject):
         if self.expanded[side] == expanded:
             self._update_buttons()
             return
-        self._finish_slide()
-        if not self._adjusting:
+        if not self._adjusting and self._slide is None:
             self._capture_widths()
         self.expanded[side] = expanded
         if self.animate and self.splitter.isVisible():

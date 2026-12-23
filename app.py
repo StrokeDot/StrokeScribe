@@ -119,6 +119,9 @@ class Canvas(QWidget):
         self._spin=0
         self._spinner=QTimer(self); self._spinner.setInterval(40)
         self._spinner.timeout.connect(self._advance)
+        self._texture_key=self._texture_want=None; self._texture_sharp=False
+        self._texture_timer=QTimer(self); self._texture_timer.setSingleShot(True); self._texture_timer.setInterval(120)
+        self._texture_timer.timeout.connect(self._sharpen_texture)
         self.on_click=None          # on_click(x, y, add) in frame pixels
         self.on_drag=None           # on_drag('start', x, y) then ('move', dx, dy) / ('done'): dx, dy in fractions of the frame
         self.on_wheel=None          # on_wheel(steps, x, y) → False when not used
@@ -263,6 +266,21 @@ class Canvas(QWidget):
         if 0<=fx<=self.frame.width() and 0<=fy<=self.frame.height():
             mods=event.modifiers()
             self.on_click(fx,fy,bool(mods&(Qt.KeyboardModifier.ControlModifier|Qt.KeyboardModifier.ShiftModifier)))
+    def _paper(self,key):
+        """HENRY II: making the paper takes about 0.1 s for every new size, so while a panel slides or
+        the window is resized the paper you have is stretched, and made sharp when it stands still."""
+        if key!=self._texture_key:
+            same=self._texture_key is not None and self._texture_key[0]==key[0]
+            if same and not self._texture_sharp:
+                if self._texture_want!=key:
+                    self._texture_want=key; self._texture_timer.start()
+                return self._texture
+            from backgrounds import texture_qimage
+            self._texture=texture_qimage(*key); self._texture_key=key
+        self._texture_timer.stop(); self._texture_want=None; self._texture_sharp=False
+        return self._texture
+    def _sharpen_texture(self):
+        self._texture_sharp=True; self.update()
     def _checker(self,w,h,a,b):
         """Transparency grid, made once per size and theme."""
         key=(w,h,a,b)
@@ -319,11 +337,9 @@ class Canvas(QWidget):
                 p.fillRect(x,y,size.width(),size.height(),QColor('#000000' if self.background==7
                                                                  else (self.custom_colour or '#f5f0e4')))
             elif self.background>=3:
-                from backgrounds import TEXTURES, texture_qimage
-                key=(TEXTURES[self.background-3],size.width(),size.height())
-                if getattr(self,'_texture_key',None)!=key:
-                    self._texture=texture_qimage(*key); self._texture_key=key
-                p.drawImage(x,y,self._texture)
+                from backgrounds import TEXTURES
+                p.drawImage(QRectF(x,y,size.width(),size.height()),
+                            self._paper((TEXTURES[self.background-3],size.width(),size.height())))
             elif self.background:
                 p.fillRect(x,y,size.width(),size.height(),QColor('#ffffff' if self.background==1 else c['preview_dark']))
             else:
