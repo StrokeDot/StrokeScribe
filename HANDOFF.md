@@ -26,9 +26,10 @@ One living file. `handoffs/` is the archive (001–025, FEEDBACK files): open on
 - Create Image, "whichever model you choose, edit, remix, or whatever": the state of RAM and video RAM, "the same as is in MindLab".
 - Opening screen: "too much brightness in the background of the logo … doesn't blend well". The same in MotionCraft.
 - 2026-12-24: liked the phone openings and wants the same kind here, full screen, "try to give each of them a personality".
+- 2026-12-24 on the opening: "7 out of 10 ... I really like how you made this drawing". Wanted the logo "more together" and a stroke under the word.
 
 ## Current state
-- NOT PUSHED: 0ab6906, 4639975, c38c9c6, d18cb83, f625662, ed91746 (exp73), e578576, 35b1b9a, 19a690c, 7edb72a, 660e7df, 5ff7709, 42539fb, 1244923, 07d492b, 37600bb, 0b2ba68, a35827e, 14014db, 2c816c4, 6b3e268, 57bb421, 7c0fe8e, f5adfe7, a739925 + this file
+- NOT PUSHED: 4065fad, 0ab6906, 4639975, c38c9c6, d18cb83, f625662, ed91746 (exp73), e578576, 35b1b9a, 19a690c, 7edb72a, 660e7df, 5ff7709, 42539fb, 1244923, 07d492b, 37600bb, 0b2ba68, a35827e, 14014db, 2c816c4, 6b3e268, 57bb421, 7c0fe8e, f5adfe7, a739925 + this file
   (branch proto/1.0.1-exp74). exp72 (e00b496) is pushed, not merged into the dev branch.
 - Live in this folder. Rollback: lag fix, memory display, glow `git revert a739925`; 60 fps picture and warning: that one first, then `git revert 7c0fe8e`; smooth motions: that one first, then `git revert 6b3e268`; memory logic: that one first, then `git revert 14014db`; Renders folder `git revert 0b2ba68`; slide and VRAM `git revert 42539fb`; the whole new window: revert 42539fb, 660e7df, then 19a690c; of all exp74: `git switch proto/1.0.1-exp73`.
 - Uncommitted, not from this session: AGENTS.md, CLAUDE.md (rules sync), "Mario Portrait 3.png" (never commit).
@@ -53,6 +54,7 @@ One living file. `handoffs/` is the archive (001–025, FEEDBACK files): open on
 10. Memory display under the prompt box, glow behind the opening logo (intro.py: GLOW, GLOW_REACH). MotionCraft has the
    same glow since 2026-12-23 (owner said yes), installed there.
 - New opening (2026-12-24): handwriting draws the pen, ink spreads into the program. Checked only as drawings, never seen on his real screen. `intro.py`, `test_intro.py`. Live already (runs from this folder). Undo: `git revert 0ab6906`.
+- Opening, round 2: name closer to a bigger pen, brush stroke under the name, 2.15 s. Only drawings checked. Undo: `git revert 4065fad`.
 
 ## Open: to do or find out
 1. Shipping, only on OK: version bump, README section, and these modules in both workflow test chains (2 places each):
@@ -89,6 +91,7 @@ One living file. `handoffs/` is the archive (001–025, FEEDBACK files): open on
   ai_workflows.py (recipes), ai_engine.py (engine).
 
 ## Last sessions
+- 2026-12-24 II (2): opening polished from his ranking; 15 ms clock. Security: nothing new.
 - 2026-12-24 II: own opening. Security: nothing new. `test_ui_control_regression` still fails (font_select, known). Lesson: liked-animations.
 - 2026-12-23 II (6): the warning's lag, second report. Cause: with a project open the main window made idle preview frames in
   the same thread while Create Image was open (pauses 160-380 ms on a copy of the owner's project; now 13 ms at most). Missed
