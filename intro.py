@@ -1,4 +1,4 @@
-"""Opening screen: handwriting runs in, its ink draws the pen of the logo, and the ink spreads into the program.
+"""Opening screen: handwriting runs in, its ink draws the pen of the logo, and a brush stroke signs under the name, and the ink spreads into the program.
 
 Written by: HENRY II · Date: 2026-12-24
 Recipe: AI RECORDS\\lessons\\liked-animations.md. One clock tells the story while the program
@@ -17,14 +17,14 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QEasingCurve, QEventLoop, QPointF, QRect, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtCore import QEventLoop, QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath,
                            QPen, QPixmap, QPolygonF, QRadialGradient, QRegion)
 from PySide6.QtWidgets import QWidget
 
 BACKGROUND = QColor('#0b0b0e')
 TEXT = QColor('#f5f5f7')
-STORY_MS = 1750          # the logo is drawn and the name rises
+STORY_MS = 2150          # the logo is drawn and the name rises
 OPEN_MS = 760            # the screen opens onto the program
 LONGEST_WAIT = 2.6       # never wait longer than this for the story itself
 BAND = 480               # height of the strip in the middle where the story plays
@@ -109,7 +109,7 @@ def rising_name(p, name, font, cx, y, t, color):
 
 
 # ---- StrokeScribe's drawing: one stroke of ink -------------------------------------------------
-LOGO = 200                       # size of the logo on the screen
+LOGO = 226                       # size of the logo on the screen
 UNIT = LOGO / 390                # the logo's own drawing is measured in 390 parts
 INK_LIGHT, INK_DEEP = QColor('#a58bff'), QColor('#5a45ea')
 
@@ -155,7 +155,7 @@ def story(p, intro, t, centre):
     if not hasattr(intro, 'entry') or intro.entry_for != intro.wide:
         intro.entry, intro.entry_for = _entry(intro.wide), intro.wide
     middle = QPointF(centre.x(), centre.y() - 58)
-    snap = part(t, 0.70, 0.86)
+    snap = part(t, 0.60, 0.76)
     p.save()
     p.translate(middle)
     settle = 1.0 if snap <= 0 else 0.93 + 0.07 * spring(snap)
@@ -169,28 +169,28 @@ def story(p, intro, t, centre):
     full = 21 * UNIT
     weight = full * (0.52 + 0.48 * spring(snap) if snap > 0 else 0.52)
     # the handwriting: brush weight comes and goes, and its tail is pulled into the logo
-    head, tail = ease_in_out(part(t, 0.0, 0.42) * 0.86 + 0.14 * part(t, 0.0, 0.42)), ease_in_out(part(t, 0.16, 0.54))
+    head, tail = ease_in_out(part(t, 0.0, 0.36)), ease_in_out(part(t, 0.14, 0.46))
     written = intro.entry.cut(tail, head)
     for i in range(0, len(written) - 1):
         k = i / max(1, len(written) - 1)
         thick = (0.35 + 0.65 * abs(math.sin(k * 9 + 0.6))) * full * 0.75 * min(1.0, k * 5 + 0.15)
         p.setPen(QPen(INK_LIGHT, max(1.2, thick), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawLine(written[i], written[i + 1])
-    nib = ease_in_out(part(t, 0.36, 0.60))
-    band, slit, ring = ease_out(part(t, 0.54, 0.68)), ease_out(part(t, 0.56, 0.66)), ease_out(part(t, 0.62, 0.74))
+    nib = ease_in_out(part(t, 0.31, 0.51))
+    band, slit, ring = ease_out(part(t, 0.46, 0.58)), ease_out(part(t, 0.48, 0.57)), ease_out(part(t, 0.53, 0.63))
     _ink(p, NIB.cut(0, nib), weight)
     _ink(p, BAND_LINE.cut(0, band), weight)
     _ink(p, SLIT.cut(0, slit), weight)
     _ink(p, RING.cut(0, ring), weight * 1.05)
     # the wet point of the pen
-    if 0 < t < 0.70:
+    if 0 < t < 0.60:
         wet = intro.entry.point(head) if nib <= 0 else NIB.point(nib) if nib < 1 else BAND_LINE.point(band)
-        light(p, wet, 46, INK_LIGHT, 0.55 * (1 - part(t, 0.62, 0.70)))
+        light(p, wet, 46, INK_LIGHT, 0.55 * (1 - part(t, 0.53, 0.60)))
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor('#efeaff'))
         p.drawEllipse(wet, 4.2, 4.2)
     # drops of ink fly off when it snaps
-    fly = part(t, 0.72, 0.94)
+    fly = part(t, 0.62, 0.82)
     if 0 < fly < 1:
         p.setPen(Qt.PenStyle.NoPen)
         for angle, far, size in DROPS:
@@ -198,7 +198,35 @@ def story(p, intro, t, centre):
             p.setBrush(tint(INK_LIGHT, 1 - fly ** 2))
             p.drawEllipse(QPointF(math.cos(angle) * reach, math.sin(angle) * reach + 26 * fly * fly), size, size)
     p.restore()
-    rising_name(p, intro.name, intro.font_, centre.x(), centre.y() + 108, part(t, 0.72, 1.0), TEXT)
+    rising_name(p, intro.name, intro.font_, centre.x(), centre.y() + 74, part(t, 0.64, 0.88), TEXT)
+    _underline(p, intro, part(t, 0.80, 1.0), centre)
+
+
+def _underline(p, intro, t, centre):
+    """The pen signs under the name: one brush stroke, heavy in its middle and thin where it leaves."""
+    if t <= 0:
+        return
+    half = QFontMetricsF(intro.font_).horizontalAdvance(intro.name) / 2 + 4
+    done = ease_in_out(t)
+    top, low = [], []
+    steps = 48
+    for i in range(steps + 1):
+        k = i / steps * done
+        x = centre.x() - half + 2 * half * k
+        y = centre.y() + 98 - 7 * math.sin(math.pi * k) - 5 * k
+        weight = 0.5 + 4.6 * min(1.0, k * 7) ** 0.7 * (1 - k) ** 0.75 * (1 + 0.16 * math.sin(k * 11))
+        top.append(QPointF(x, y - weight))
+        low.append(QPointF(x, y + weight * 0.8))
+    ink = QLinearGradient(centre.x() - half, 0, centre.x() + half, 0)
+    ink.setColorAt(0, INK_DEEP)
+    ink.setColorAt(0.45, INK_LIGHT)
+    ink.setColorAt(1, INK_DEEP)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(ink)
+    p.drawPolygon(QPolygonF(top + low[::-1]))
+    if t < 1:
+        tip = (top[-1] + low[-1]) / 2
+        light(p, tip, 40, INK_LIGHT, 0.55 * math.sin(math.pi * t) ** 0.5)
 
 
 def _blot(intro, t):
@@ -251,6 +279,28 @@ def animations_on():
         return True
 
 
+class Clock(QTimer):
+    """0 to 1 in `ms`. 15 ms and precise: 16 skips pictures at Windows' own 15.6 ms tick."""
+    def __init__(self, parent, ms, moved, done=None):
+        super().__init__(parent)
+        self.setTimerType(Qt.TimerType.PreciseTimer)
+        self.setInterval(15)
+        self.ms, self.moved, self.done, self.began = ms, moved, done, 0.0
+        self.timeout.connect(self._tick)
+
+    def start(self):
+        self.began = time.perf_counter()
+        super().start()
+
+    def _tick(self):
+        now = min(1.0, (time.perf_counter() - self.began) * 1000 / self.ms)
+        if now >= 1.0:
+            self.stop()
+        self.moved(now)
+        if now >= 1.0 and self.done is not None:
+            self.done()
+
+
 class Intro(QWidget):
     def __init__(self, name, logo_path, accent):
         super().__init__(None, Qt.WindowType.SplashScreen | Qt.WindowType.FramelessWindowHint
@@ -270,11 +320,7 @@ class Intro(QWidget):
         self.progress = 0.0 if self.motion else 1.0
         self.opened = 0.0
         self._finished = False
-        self.anim = QVariantAnimation(self)
-        self.anim.setStartValue(0.0)
-        self.anim.setEndValue(1.0)
-        self.anim.setDuration(STORY_MS)
-        self.anim.valueChanged.connect(self._moved)
+        self.anim = Clock(self, STORY_MS, self._moved)
 
     def start(self):
         screen = QGuiApplication.primaryScreen()
@@ -350,14 +396,9 @@ class Intro(QWidget):
         if self._finished:
             return
         self._finished = True
-        end = QVariantAnimation(self)
-        end.setStartValue(0.0)
-        end.setEndValue(1.0)
-        end.setDuration(OPEN_MS if self.motion else 280)
-        end.setEasingCurve(QEasingCurve.Type.Linear)
-        end.valueChanged.connect(self._opening if self.motion else lambda v: self.setWindowOpacity(1 - float(v)))
-        end.finished.connect(self.close)
-        end.start()
+        self.end = Clock(self, OPEN_MS if self.motion else 280,
+                         self._opening if self.motion else lambda v: self.setWindowOpacity(1 - v), self.close)
+        self.end.start()
 
     def _opening(self, value):
         self.opened = float(value)
