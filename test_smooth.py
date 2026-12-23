@@ -138,13 +138,58 @@ class CreateImageTests(unittest.TestCase):
         d.running_turn = turn; size = d._size_of(ai_models.QWEN_IMAGE, ai_models.QWEN_IMAGE.variants[0])
         with patch('ai_resources.quick_probe', return_value=dict(gpu_gb=9., ram_gb=14.)):
             d.offer_smaller(size, None); d.on_failed('Not started, to protect your PC')
-        self.assertTrue(turn.problem.isHidden()); self.assertFalse(turn.warning.isHidden())
-        self.assertTrue(pumped(lambda: turn.warning.height() == stream.MemoryWarning.TALL))
-        self.assertIn('Not enough', turn.warning.accessibleName())
+            self.assertTrue(turn.problem.isHidden()); self.assertFalse(turn.warning.isHidden())
+            self.assertTrue(pumped(lambda: turn.warning.height() == stream.MemoryWarning.TALL))
+            self.assertIn('Not enough', turn.warning.accessibleName())
         with patch('ai_resources.quick_probe', return_value=dict(gpu_gb=14.8, ram_gb=40.)):
             d.measure_vram()                                # Blender was closed
         self.assertIn('There is room', turn.warning.accessibleName()); turn.warning.grab()
         self.assertEqual(turn.state, 'error', 'Nothing starts by itself'); self.assertIsNone(d.worker)
+
+    def _refused(self, d):
+        import ai_models
+        turn = d._add_turn(dict(task='generate', model='qwen_image_2512', variant='q4', prompt='x', images=[],
+                                size='Wide 16:9', strength=60, seed=1))
+        d.running_turn = turn; turn.start(); APP.processEvents()
+        return turn, d._size_of(ai_models.QWEN_IMAGE, ai_models.QWEN_IMAGE.variants[0])
+
+    def test_place_folds_into_the_warning(self):
+        d = self.dialog; turn, size = self._refused(d); tall = turn.picture.height()
+        with patch.object(smooth, 'ON', True), \
+                patch('ai_resources.quick_probe', return_value=dict(gpu_gb=9., ram_gb=14.)):
+            d.offer_smaller(size, None); d.on_failed('Not started')
+            w = turn.warning; w.clock.stop()
+            self.assertTrue(turn.picture.isHidden()); self.assertEqual(w.height(), tall, 'The first frame is just as tall')
+            seen = [tall]
+            while w.shown < 1.:
+                w.advance(.016); seen.append(w.height()); w.grab()
+            self.assertEqual(seen, sorted(seen, reverse=True)); self.assertEqual(seen[-1], w.TALL)
+            self.assertLess(max(a - b for a, b in zip(seen, seen[1:])), (tall - w.TALL) * .08, 'No jump')
+            for _ in range(250): w.advance(.016)
+            self.assertEqual(w.level, 23.)
+            self.assertFalse(w.clock.isActive(), 'At rest it costs nothing')
+
+    def test_stop_closes_the_place_and_shows_why(self):
+        d = self.dialog; turn, _ = self._refused(d); tall = turn.picture.height()
+        with patch.object(smooth, 'ON', True):
+            turn.fail('Stopped.')
+            self.assertEqual(turn.picture.height(), tall); self.assertFalse(turn.problem.isHidden())
+            d._fit_turns(); self.assertEqual(turn.picture.height(), tall, 'A resize does not open it again')
+            self.assertTrue(pumped(lambda: turn.picture.isHidden())); self.assertFalse(turn.picture.clock.isActive())
+
+    def test_progress_glides_and_a_ready_picture_is_not_read_again(self):
+        p = stream.Picture('running'); p.show(); clock = [100.]
+        with patch.object(stream.time, 'monotonic', lambda: clock[0]):
+            p.last = clock[0]; p.percent, p.text = 50, 'Generating 50%'; rings = []
+            for _ in range(200):
+                clock[0] += .016; p._glide(); rings.append(p.ring)
+            self.assertLess(rings[0], 3); self.assertEqual(rings, sorted(rings)); self.assertAlmostEqual(rings[-1], 50, delta=.2)
+            p.text = 'Generating 60%'; p._glide(); self.assertEqual(p.swap, 1., 'Only the number changed')
+            p.text = 'Completed'; p._glide(); self.assertEqual(p.swap, 0.)
+        made = QImage(40, 30, QImage.Format.Format_RGB32); made.fill(255)
+        p.finish('nowhere.png', image=made); self.assertEqual(p.pixmap().width(), 40)
+        self.assertLess(p.shown, .5); self.assertTrue(pumped(lambda: p.shown == 1.)); self.assertFalse(p.clock.isActive())
+        p.close()
 
 
 if __name__ == '__main__':

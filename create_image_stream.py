@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QStyleOptionComboBox, QStylePainter, QVBoxLayout, QWidget,
 )
 
+import smooth
 import theme
 from ai_workflows import SIZES
 
@@ -203,53 +204,71 @@ class SlideBox(QWidget):
 
 
 class MemoryWarning(QWidget):
-    """Why a picture did not start: what it needs against what is free, live. It opens smoothly, its sign
-    beats three times, and it turns green when there is room. What to close is up to the owner."""
+    """Why a picture did not start: what it needs against what is free, live. The picture's own place folds
+    into it, its sign beats three times, and it turns green when there is room. What to close is up to the
+    owner. One clock draws everything; it rests when nothing moves."""
     TALL = 136
+    OPEN, BEAT = .55, .8                      # seconds: folding into the card, one beat of the sign
 
     def __init__(self):
         super().__init__()
         self.name, self.need, self.gpu, self.ram = '', 1., 0., 0.
         self.verdict, self.live = 'no', False
-        self.shown = self.beat = self.level = self.green = 0.
+        self.place, self.start = QPixmap(), QSize(0, 0)
+        self.age = self.shown = self.level = self.green = 0.
+        self.mark = 1.                        # the need, gliding
+        self.said, self.before, self.swap = self.words(), None, 1.
+        self.last = 0.
         self.setMaximumWidth(760); self.setFixedHeight(0); self.hide()
+        self.clock = smooth.frames(self, self._step)
 
-        def motion(ms, curve, step):
-            m = QVariantAnimation(self); m.setDuration(ms); m.setEasingCurve(curve)
-            m.valueChanged.connect(step); return m
-        self.opening = motion(320, QEasingCurve.Type.InOutCubic, self._open)
-        self.beating = motion(2100, QEasingCurve.Type.Linear, lambda v: self._set('beat', v))
-        self.filling = motion(500, QEasingCurve.Type.OutCubic, lambda v: self._set('level', v))
-        self.greening = motion(400, QEasingCurve.Type.InOutCubic, lambda v: self._set('green', v))
-        self.opening.finished.connect(lambda: self._run(self.beating, 0., 3.))
-
-    def _set(self, name, value):
-        setattr(self, name, float(value)); self.update()
-
-    def _open(self, value):
-        self.shown = float(value); self.setFixedHeight(round(self.TALL * self.shown)); self.update()
-
-    @staticmethod
-    def _run(m, start, end):
-        m.stop(); m.setStartValue(float(start)); m.setEndValue(float(end)); m.start()
-
-    def appear(self, name):
+    def appear(self, name, place=None):
+        """place: how the picture's place looked, to fold it into the card."""
         self.name, self.live = name, True
-        self.show(); self._run(self.opening, 0., 1.)
+        self.place = place if place is not None else QPixmap()
+        self.start = (self.place.size() / self.place.devicePixelRatio()) if not self.place.isNull() else QSize(0, 0)
+        self.said = self.words(); self.before = None
+        self.age = self.shown = self.level = 0.; self.mark = self.need
+        self.setFixedHeight(self.start.height()); self.show(); self._wake()
+
+    def _wake(self):
+        if self.live and not self.clock.isActive():
+            self.last = time.monotonic(); self.clock.start()
+
+    def _step(self):
+        now = time.monotonic(); self.advance(min(.1, now - self.last)); self.last = now
+
+    def advance(self, seconds):
+        self.age += seconds
+        self.shown = smooth.ease(self.age / self.OPEN)
+        tall = round(self.start.height() + (self.TALL - self.start.height()) * self.shown)
+        if tall != self.height():
+            self.setFixedHeight(tall)
+        if self.shown >= 1.:
+            self.place = QPixmap()
+        free = self.gpu + self.ram if self.age > self.OPEN * .6 else 0.
+        self.level = smooth.toward(self.level, free, seconds, .22)
+        self.mark = smooth.toward(self.mark, self.need, seconds, .22)
+        self.green = smooth.toward(self.green, 1. if self.fits() else 0., seconds, .13)
+        self.swap = min(1., self.swap + seconds / .3)
+        if (self.age > self.OPEN + 3 * self.BEAT and self.swap >= 1. and abs(self.level - free) < .02
+                and abs(self.mark - self.need) < .02 and abs(self.green - self.fits()) < .004):
+            self.level, self.mark, self.green = free, self.need, float(self.fits())
+            self.clock.stop()
+        self.update()
 
     def fits(self):
         return self.verdict != 'no'
 
     def set_reading(self, need, gpu, ram, verdict):
         """What it needs in all and what is free now, in GB; verdict as in ai_resources.judge."""
-        before = self.gpu + self.ram
-        changed = (verdict != 'no') != self.fits()
+        if (need, gpu, ram, verdict) == (self.need, self.gpu, self.ram, self.verdict):
+            return
         self.need, self.gpu, self.ram, self.verdict = need, gpu, ram, verdict
-        if abs(gpu + ram - before) >= .05:
-            self._run(self.filling, self.level, gpu + ram)
-        if changed:
-            self._run(self.greening, self.green, 1. if self.fits() else 0.)
-        self.setAccessibleName(' '.join(self.words())); self.update()
+        words = self.words()
+        if words != self.said:                # the old words melt into the new ones
+            self.before, self.said, self.swap = self.said, words, 0.
+        self.setAccessibleName(' '.join(words)); self._wake(); self.update()
 
     def words(self):
         if self.verdict == 'no':
@@ -259,34 +278,52 @@ class MemoryWarning(QWidget):
                 'Press Again to make it.' + (' Part of it runs in normal memory: slower.' if self.verdict == 'slow' else ''))
 
     def paintEvent(self, event):
-        c = theme.colors(); p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setOpacity(self.shown)
-        p.translate(0, (self.shown - 1.) * 14)
+        c = theme.colors(); p = QPainter(self)
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+        shown, folding = self.shown, not self.place.isNull()
         amber, good = QColor(c['hold']), QColor(c['good'])
         mix = lambda a, b: round(a + (b - a) * self.green)
         tone = QColor(mix(amber.red(), good.red()), mix(amber.green(), good.green()), mix(amber.blue(), good.blue()))
-        box = QRectF(1, 1, self.width() - 2, self.TALL - 2)
+        wide = self.width() if not folding else self.start.width() + (self.width() - self.start.width()) * shown
+        box = QRectF((self.width() - wide) / 2 + 1, 1, wide - 2, max(1., self.height() - 2.))
         edge = QColor(tone); edge.setAlpha(150)
+        if not folding:
+            p.setOpacity(shown)
         p.setPen(QPen(edge, 1.2)); p.setBrush(QColor(c['raised'])); p.drawRoundedRect(box, 14, 14)
-        # The sign: a triangle that beats, or a tick when there is room.
-        swell = abs(math.sin(self.beat * math.pi)) if self.beat < 3. else 0.
-        p.save(); p.translate(38, 40)
-        if swell and not self.fits():
-            halo = QColor(tone); halo.setAlpha(round(60 * swell))
+        if folding:                           # the colours of the picture's place go out as it folds
+            shape = QPainterPath(); shape.addRoundedRect(box, 14, 14)
+            p.save(); p.setClipPath(shape); p.setOpacity(1. - smooth.ease(shown / .55))
+            p.drawPixmap(QPointF((self.width() - self.start.width()) / 2, (self.height() - self.start.height()) / 2), self.place)
+            p.restore()
+        # The sign: a triangle that beats, or a tick when there is room. It starts where the star was.
+        beat = (self.age - self.OPEN) / self.BEAT
+        swell = math.sin(beat * math.pi) ** 2 * (1. - self.green) if 0. < beat < 3. else 0.
+        home = QPointF(box.left() + 37, 40)
+        from_ = QPointF(self.width() / 2, self.height() / 2 - 36) if folding else home
+        p.save(); p.translate(from_ + (home - from_) * smooth.ease((shown - .12) / .5))
+        there = smooth.ease(shown / .3)
+        if swell > .001:
+            halo = QColor(tone); halo.setAlphaF(.24 * swell)
             p.setPen(Qt.PenStyle.NoPen); p.setBrush(halo); p.drawEllipse(QPointF(0, 0), 17 + 7 * swell, 17 + 7 * swell)
-        p.scale(1. + .08 * swell, 1. + .08 * swell)
-        sign = QPainterPath()
-        if self.fits():
-            sign.addEllipse(QPointF(0, 0), 14, 14)
-        else:
-            sign.moveTo(0, -14); sign.lineTo(15, 12); sign.lineTo(-15, 12); sign.closeSubpath()
+        grow = 1. + .08 * swell + (.9 * (1. - shown) if folding else 0.)
+        p.scale(grow, grow)
         join = Qt.PenJoinStyle.RoundJoin
-        p.setPen(QPen(tone, 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, join)); p.setBrush(tone); p.drawPath(sign)
-        p.setPen(QPen(QColor(c['raised']), 2.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, join))
-        if self.fits():
-            p.drawPolyline([QPointF(-6, 0), QPointF(-2, 5), QPointF(7, -5)])
-        else:
-            p.drawLine(QPointF(0, -5), QPointF(0, 3)); p.drawPoint(QPointF(0, 8.5))
+        for fits, share in ((False, 1. - self.green), (True, self.green)):
+            if share < .01:
+                continue
+            p.save(); p.setOpacity(there * share); p.scale(.7 + .3 * share, .7 + .3 * share)
+            sign = QPainterPath()
+            if fits:
+                sign.addEllipse(QPointF(0, 0), 14, 14)
+            else:
+                sign.moveTo(0, -14); sign.lineTo(15, 12); sign.lineTo(-15, 12); sign.closeSubpath()
+            p.setPen(QPen(tone, 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, join)); p.setBrush(tone); p.drawPath(sign)
+            p.setPen(QPen(QColor(c['raised']), 2.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, join))
+            if fits:
+                p.drawPolyline([QPointF(-6, 0), QPointF(-2, 5), QPointF(7, -5)])
+            else:
+                p.drawLine(QPointF(0, -5), QPointF(0, 3)); p.drawPoint(QPointF(0, 8.5))
+            p.restore()
         p.restore()
         left, wide = 72., self.width() - 72. - 20.
 
@@ -295,15 +332,25 @@ class MemoryWarning(QWidget):
             font.setWeight(QFont.Weight.DemiBold if bold else QFont.Weight.Normal)
             p.setFont(font); p.setPen(QColor(colour))
             p.drawText(QRectF(left, y, wide, tall), flags | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, text)
-        title, body = self.words()
-        say(title, 14, 22, 15, c['text'], True)
-        say(body, 37, 36, 13, c['muted'])
+        # Then the words, the bar and the numbers, one after the other, each rising into its place.
+        entering = lambda at: smooth.ease((shown - at) / (1. - at))
+
+        def words(lines, share):
+            for (text, y, tall, pixels, colour, bold), at in zip(
+                    ((lines[0], 14, 22, 15, c['text'], True), (lines[1], 37, 36, 13, c['muted'], False)), (.6, .66)):
+                p.setOpacity(entering(at) * share); say(text, y + 10 * (1. - entering(at)), tall, pixels, colour, bold)
+        if self.before is not None and self.swap < 1.:
+            words(self.before, 1. - smooth.ease(self.swap * 2.))
+            words(self.said, smooth.ease(self.swap * 2. - 1.))
+        else:
+            words(self.said, 1.)
         # One bar: what is free now, and a mark where it has to reach.
-        track = QRectF(left, 84, wide, 10); full = max(self.need * 1.2, self.gpu + self.ram, .1)
+        share = entering(.72); p.setOpacity(share); p.translate(0, 10 * (1. - share))
+        track = QRectF(left, 84, wide, 10); full = max(self.mark * 1.2, self.level, .1)
         p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor(c['border_strong'])); p.drawRoundedRect(track, 5, 5)
         fill = QRectF(track); fill.setWidth(max(10., track.width() * min(1., self.level / full)))
         p.setBrush(tone); p.drawRoundedRect(fill, 5, 5)
-        at = track.left() + track.width() * min(1., self.need / full)
+        at = track.left() + track.width() * min(1., self.mark / full)
         p.setPen(QPen(QColor(c['text']), 2)); p.drawLine(QPointF(at, 79), QPointF(at, 99))
         say(f'Free now: {self.level:.0f} GB ({self.gpu:.0f} graphics, {self.ram:.0f} normal)', 104, 20, 12, c['text'])
         say(f'Needs {self.need:.0f} GB', 104, 20, 12, c['muted'], flags=Qt.AlignmentFlag.AlignRight)
@@ -396,34 +443,54 @@ class Picture(QWidget):
         self.shape = shape or QSize(1344, 768)
         self.text, self.hint, self.percent, self.started = 'Waiting for the one before it', '', -1, time.monotonic()
         self.shown, self.ring = 1., 0.
+        # Every value glides, so no state, step or word ever jumps.
+        self.last = time.monotonic(); self.flow = self.turn = self.awake = self.known = 0.
+        self.said, self.before, self.swap = self.text, '', 1.
+        self.calm, self.calm_for = QPixmap(), None
+        self.leaving = QPixmap()              # how it looked, while its place folds away
         self.note = ''                        # beside the seconds: the graphics memory in use
         self.scaled_for = QSize()
-        self.reveal = QVariantAnimation(self); self.reveal.setDuration(700)
-        self.reveal.setStartValue(0.); self.reveal.setEndValue(1.)
-        self.reveal.setEasingCurve(QEasingCurve.Type.InOutCubic)
-        self.reveal.valueChanged.connect(self._reveal)
+        self.clock = smooth.frames(self, self._step); self.since = 0.    # the reveal, and the fold
         self.fit(620, 420)
 
-    def _reveal(self, value):
-        self.shown = float(value); self.update()
+    def _step(self):
+        age = time.monotonic() - self.since
+        if not self.leaving.isNull():
+            share = smooth.ease(age / .32)
+            self.setFixedHeight(round(self.leaving.height() / self.leaving.devicePixelRatio() * (1. - share)))
+            if share >= 1.:
+                self.clock.stop(); self.leaving = QPixmap(); self.hide()
+        else:
+            self.shown = smooth.ease(age / .7)
+            if self.shown >= 1.:
+                self.clock.stop()
+        self.update()
+
+    def fold(self):
+        """Stopped: its place closes smoothly instead of being gone at once."""
+        self.leaving = self.grab(); self.since = time.monotonic(); self.clock.start()
 
     def pixmap(self):
         return self.image
 
-    def finish(self, path, animate=True):
-        self.image = QPixmap(str(path)); self.state = 'done'
+    def finish(self, path, animate=True, image=None):
+        """image: the picture when it is already read, so the colours never stand still."""
+        self.image = QPixmap(str(path)) if image is None or image.isNull() else QPixmap.fromImage(image)
+        self.state = 'done'
         if not self.image.isNull():
             self.shape = self.image.size()
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip('Click to open it full size')
         self.fit(*self.room)
         if animate and self.isVisible():
-            self.shown = 0.; self.reveal.start()
+            self.shown = 0.; self.since = time.monotonic(); self.clock.start()
 
     def fit(self, width, height, quick=False):
         """The most room there is; every state has the picture's own shape, so nothing jumps.
         quick: a panel is sliding, so stretch what is there and make it sharp at the end."""
         self.room = (width, height)
+        if not self.leaving.isNull():
+            return
         size = self.shape.scaled(QSize(max(120, min(760, width)), max(200, height)),
                                  Qt.AspectRatioMode.KeepAspectRatio)
         if self.image.isNull():
@@ -454,10 +521,45 @@ class Picture(QWidget):
                        p.fontMetrics().elidedText(words, Qt.TextElideMode.ElideRight, width))
             top += pixels * 1.6
 
+    def _glide(self):
+        """Move everything on by the time since the last frame."""
+        now = time.monotonic(); seconds = min(.1, now - self.last); self.last = now
+        busy = self.state in ('running', 'done')
+        self.awake = smooth.toward(self.awake, float(busy), seconds, .35)
+        self.flow += 1.3 * seconds * self.awake
+        self.turn += seconds * self.awake
+        self.known = smooth.toward(self.known, float(self.percent >= 0 or self.state == 'done'), seconds, .25)
+        goal = 100 if self.state == 'done' else max(0, min(100, self.percent))
+        self.ring = smooth.toward(self.ring, goal, seconds, .12 if self.state == 'done' else .5)
+        kind = lambda words: ''.join(ch for ch in words if not ch.isdigit())
+        if self.text != self.said:
+            if kind(self.text) != kind(self.said):          # other words, not just another number
+                self.before, self.swap = self.said, 0.
+            self.said = self.text
+        self.swap = min(1., self.swap + seconds / .36)
+        return now
+
+    def _calm(self, r, c):
+        """The soft shade that keeps the ring and the words readable, made once for each size."""
+        ratio = self.devicePixelRatioF(); key = (self.width(), self.height(), ratio, c['window'])
+        if key != self.calm_for:
+            self.calm_for, self.calm = key, QPixmap(self.size() * ratio)
+            self.calm.setDevicePixelRatio(ratio); self.calm.fill(Qt.GlobalColor.transparent)
+            shade = QRadialGradient(r.center(), max(r.width(), r.height()) * .42); dark = QColor(c['window'])
+            for at, alpha in ((0, 215), (.45, 160), (1, 0)):
+                dark.setAlpha(alpha); shade.setColorAt(at, dark)
+            p = QPainter(self.calm); p.fillRect(r, shade); p.end()
+        return self.calm
+
     def paintEvent(self, event):
         c = theme.colors(); p = QPainter(self); r = QRectF(self.rect())
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         middle = r.center()
+        if not self.leaving.isNull():
+            tall = self.leaving.height() / self.leaving.devicePixelRatio()
+            shape = QPainterPath(); shape.addRoundedRect(r, 16, 16); p.setClipPath(shape)
+            p.setOpacity(r.height() / max(1., tall)); p.drawPixmap(QPointF(0, (r.height() - tall) / 2), self.leaving)
+            return
         if self.state == 'empty':
             pen = QPen(QColor(c['border_strong']), 1.5, Qt.PenStyle.DashLine); pen.setDashPattern([5, 5])
             p.setPen(pen); p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 16, 16)
@@ -466,39 +568,42 @@ class Picture(QWidget):
                         + ([(self.hint, c['dim'], 13, False)] if self.hint else []))
             return
         shape = QPainterPath(); shape.addRoundedRect(r, 16, 16); p.setClipPath(shape)
-        now = time.monotonic()
         if self.state == 'done' and self.shown >= 1.:
             self._done(p, r, c); return
-        busy = self.state != 'queued'
-        p.drawImage(r, moving_colours(now * 1.3 if busy else 0., QColor(c['raised']), .75 if busy else .12))
-        if self.state == 'done':                     # the colours melt into the picture
-            p.setOpacity(self.shown); self._done(p, r, c); return
-        # A calm disc keeps the ring and the words readable on the colours.
-        shade = QRadialGradient(middle, max(r.width(), r.height()) * .42)
-        dark = QColor(c['window'])
-        for at, alpha in ((0, 215), (.45, 160), (1, 0)):
-            dark.setAlpha(alpha); shade.setColorAt(at, dark)
-        p.fillRect(r, shade)
+        now = self._glide()
+        p.drawImage(r, moving_colours(self.flow, QColor(c['raised']), .12 + .63 * self.awake))
+        front = 1.
+        if self.state == 'done':                     # the ring and the words go out, the colours melt into the picture
+            p.setOpacity(self.shown); self._done(p, r, c)
+            front = 1. - smooth.ease(self.shown / .45)
+            if front <= 0.:
+                return
+        p.setOpacity(front); p.drawPixmap(0, 0, self._calm(r, c))
         disc = QRectF(middle.x() - 38, middle.y() - 74, 76, 76)
-        if busy:
-            self.ring += (max(0, min(100, self.percent)) - self.ring) * .12
-            track = QColor(c['text']); track.setAlpha(45)
-            p.setPen(QPen(track, 4)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawEllipse(disc)
-            pen = QPen(); pen.setBrush(gradient(disc)); pen.setWidthF(4); pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            p.setPen(pen)
-            if self.percent >= 0:                    # how far it is
-                p.drawArc(disc, 90 * 16, -round(self.ring * 3.6 * 16))
-            else:                                    # loading: no number yet, so it goes round
-                p.drawArc(disc, -round(now * 260 % 360 * 16), 90 * 16)
-        size = 34 * (1. + (.09 * math.sin(now * 3.2) if busy else 0.))
-        p.save(); p.translate(disc.center())
-        if busy:
-            p.rotate(now * 60 % 360)
+        track = QColor(c['text']); track.setAlpha(45); p.setOpacity(front * self.awake)
+        p.setPen(QPen(track, 4)); p.setBrush(Qt.BrushStyle.NoBrush); p.drawEllipse(disc)
+        pen = QPen(); pen.setBrush(gradient(disc)); pen.setWidthF(4); pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        if self.known > .01:                         # how far it is
+            p.setOpacity(front * self.awake * self.known); self._arc(p, disc, 90., -self.ring * 3.6)
+        if self.known < .99:                         # loading: no number yet, so it goes round
+            p.setOpacity(front * self.awake * (1. - self.known)); self._arc(p, disc, -self.turn * 260 % 360, 90.)
+        size = 34 * (1. + .09 * math.sin(self.turn * 3.2))
+        p.setOpacity(front); p.save(); p.translate(disc.center()); p.rotate(self.turn * 60 % 360)
         turned = QRectF(-size / 2, -size / 2, size, size); p.fillPath(star(turned), gradient(turned)); p.restore()
-        lines = [(self.text, c['text'], 15, True)]
-        if busy:
-            lines.append((f'{int(now - self.started)} s' + self.note, c['muted'], 13, False))
-        self._lines(p, disc.bottom() + 14, lines)
+        top = disc.bottom() + 14
+        if self.swap < 1.:                           # the old words go, then the new ones come
+            p.setOpacity(front * (1. - smooth.ease(self.swap * 2.))); self._lines(p, top, [(self.before, c['text'], 15, True)])
+            p.setOpacity(front * smooth.ease(self.swap * 2. - 1.))
+        self._lines(p, top, [(self.said, c['text'], 15, True)])
+        if self.state != 'queued':
+            p.setOpacity(front * self.awake)
+            self._lines(p, top + 24, [(f'{int(now - self.started)} s' + self.note, c['muted'], 13, False)])
+
+    @staticmethod
+    def _arc(p, disc, start, span):
+        """Part of a ring in fine steps (drawArc rounds to sixteenths of a degree and pulls at its ends)."""
+        path = QPainterPath(); path.arcMoveTo(disc, start); path.arcTo(disc, start, span); p.drawPath(path)
 
     def _done(self, p, r, c):
         if self.scaled.isNull():
@@ -589,7 +694,7 @@ class Turn(QWidget):
 
     def show_state(self):
         done, live = self.state == 'done', self.state in ('queued', 'running')
-        self.picture.setVisible(done or live); self.problem.setVisible(self.state == 'error' and self.lack is None)
+        self.picture.setVisible(done or live or not self.picture.leaving.isNull()); self.problem.setVisible(self.state == 'error' and self.lack is None)
         self.meta.setVisible(done); self.stop_button.setVisible(live)
         for b in (self.use_button, self.keep_button, self.save_button):
             b.setVisible(done)
@@ -607,11 +712,11 @@ class Turn(QWidget):
     def progress(self, percent, text):
         self.picture.percent, self.picture.text = percent, text
 
-    def finish(self, path, kept, animate=True):
+    def finish(self, path, kept, animate=True, image=None):
         if self.state == 'running':
             self.seconds = time.monotonic() - self.picture.started
         self.path, self.kept, self.state = str(path), str(kept) if kept else None, 'done'
-        self.picture.finish(self.path, animate)
+        self.picture.finish(self.path, animate, image)
         took = f'{self.seconds:.1f} s   ·   ' if self.seconds else ''
         if self.peak:
             took += f'{self.peak:.1f} GB peak VRAM   ·   '
@@ -619,9 +724,16 @@ class Turn(QWidget):
         self.show_state()
 
     def fail(self, message):
-        self.state = 'error'; self.problem.setText(message); self.show_state()
+        seen = smooth.ON and self.picture.isVisible() and self.picture.leaving.isNull()
+        self.state = 'error'; self.problem.setText(message)
+        place = None
+        if seen and self.lack is not None:   # its place folds into the warning
+            place = self.picture.grab()
+        elif seen:                           # its place closes, the reason opens
+            self.picture.fold(); smooth.unfold(self.problem)
+        self.show_state()
         if self.lack is not None and self.warning.isHidden():
-            self.warning.appear(self.lack['name'])
+            self.warning.appear(self.lack['name'], place)
 
     def fit(self, width, height, quick=False):
         self.picture.fit(width, height, quick)

@@ -113,6 +113,7 @@ class AIWorker(QThread):
         self._cancel = False
         import threading
         self._resource_gate=threading.Event()
+        self.ready=None                    # the finished picture: its path, the picture itself, its copy in the Library
 
     def cancel(self):
         self._cancel = True
@@ -195,7 +196,7 @@ class AIWorker(QThread):
             raise RuntimeError(text)
         self.memory_note.emit(text)
 
-    def _generate(self, engine, workflow, image_path, resource_check=None, model_id='', size=None, options=()):
+    def _generate(self, engine, workflow, image_path, resource_check=None, model_id='', size=None, options=(), keep=None):
         from ai_resources import probe,warning_for,limits
         from ai_activity import Activity
         cfg=limits((resource_check or {}).get('limits'))
@@ -269,6 +270,10 @@ class AIWorker(QThread):
                     last_state=current
             if 'error' in result:raise result['error']
             stage(100,'Completed')
+            if keep is not None and not self.cancelled():
+                # Read and kept here, not in the window: the colours go on moving until the picture is there.
+                from PySide6.QtGui import QImage
+                self.ready=(str(result['path']),QImage(str(result['path'])),keep(result['path']))
             self.done.emit(str(result['path']))
         except Exception as exc:
             if self.cancelled() and not isinstance(exc,ai_engine.Cancelled):   # the engine was closed under it
@@ -547,9 +552,7 @@ class CreateImageDialog(QDialog):
         self.finished.connect(self.release_ai_memory_on_close)
 
         self.work = dict(percent=-1, text='', started=0.)
-        self.work_timer = QTimer(self); self.work_timer.setInterval(16)
-        self.work_timer.setTimerType(Qt.TimerType.PreciseTimer)
-        self.work_timer.timeout.connect(self.paint_working)
+        self.work_timer = smooth.frames(self, self.paint_working)
         from image_generator_updates import UpdatePanel
         self.updates_panel = UpdatePanel(self)
         self.updates_panel.hide()
@@ -1589,6 +1592,7 @@ class CreateImageDialog(QDialog):
         self._start(AIWorker('generate', engine=self.engine, workflow=turn.workflow,
                              image_path=request['images'], model_id=size['key'], size=size,
                              options=self._other_choices(request),
+                             keep=lambda path: self._keep(path, request),
                              resource_check=dict(warn=warn, limits=self.settings.get('resource_warning', {}))),
                     self.on_result)
 
@@ -1649,16 +1653,23 @@ class CreateImageDialog(QDialog):
                                        size=self.size_box.currentData(), strength=self.strength.value(),
                                        seed=self.seed.value()))
         request = turn.request
-        original = request['images'][0] if request['task'] == 'lineart' and request['images'] else None
-        kept = keep_in_library(path, request['task'], request['prompt'], original)
-        turn.finish(path, kept)
+        ready = getattr(self.worker, 'ready', None)
+        if ready is not None and ready[0] == str(path):
+            turn.finish(path, ready[2], image=ready[1]); self.worker.ready = None
+        else:
+            turn.finish(path, self._keep(path, request))
         self._choose_turn(turn)
         self.progress.setRange(0, 100); self.progress.setValue(100)
-        self.status.setText('Done.' + (' Kept in your Library → Images.' if kept else ''))
+        self.status.setText('Done.' + (' Kept in your Library → Images.' if turn.kept else ''))
         records = self._records(); records.append(dict(request=request, path=turn.path, kept=turn.kept, seconds=turn.seconds,
                                              peak=turn.peak))
         del records[:-20]
         self.refresh()
+
+    @staticmethod
+    def _keep(path, request):
+        original = request['images'][0] if request['task'] == 'lineart' and request['images'] else None
+        return keep_in_library(path, request['task'], request['prompt'], original)
 
     def _records(self):
         """The finished turns of this app session: closing the window does not lose them."""

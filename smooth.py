@@ -2,10 +2,13 @@
 
 fade(widget)      call right before a change: the old look melts into the new one
 unfold / fold     a strip that opens to its height, or closes and hides
+frames / toward   60 frames a second for what a widget draws itself, and a value that glides to its goal
 Nothing here changes state: with ON = False (the test harness) every change is simply immediate."""
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QPoint, QRect, Qt, QVariantAnimation
+import math
+
+from PySide6.QtCore import QEasingCurve, QPoint, QRect, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QPainter, QRegion
 from PySide6.QtWidgets import QWidget
 
@@ -13,7 +16,26 @@ from workspace_layout import SLIDE_MS, headless
 
 ON = not headless()
 FADE_MS = 170
+FRAME_MS = 15                                 # 60 frames a second, the owner's standard: just under Windows' own
+                                              # tick of 15.6 ms, because 16 skips a frame now and then
 ANY_HEIGHT = 16777215
+
+
+def frames(owner, step):
+    """A clock that calls step 60 times a second while it is started."""
+    clock = QTimer(owner); clock.setTimerType(Qt.TimerType.PreciseTimer); clock.setInterval(FRAME_MS)
+    clock.timeout.connect(step)
+    return clock
+
+
+def toward(value, goal, seconds, pace):
+    """Glide to a goal that may move meanwhile, equally fast at any frame rate; pace: seconds for 63% of the way."""
+    return goal + (value - goal) * math.exp(-max(0., seconds) / pace)
+
+
+def ease(share):
+    share = min(1., max(0., share))
+    return share * share * (3. - 2. * share)
 
 
 class _Fade(QWidget):
@@ -81,7 +103,8 @@ def unfold(widget):
     start = 0 if widget.isHidden() else widget.height()
     widget.setMaximumHeight(start); widget.show()
     width = min(widget.parentWidget().width(), widget.maximumWidth())
-    full = max(widget.sizeHint().height(), widget.layout().heightForWidth(width) if widget.layout() else 0)
+    full = max(widget.sizeHint().height(), widget.layout().heightForWidth(width) if widget.layout() else
+               widget.heightForWidth(width))
     _strip(widget, start, full, lambda: widget.setMaximumHeight(ANY_HEIGHT))
 
 
