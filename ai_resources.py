@@ -16,7 +16,8 @@ def limits(settings=None):
     out['stall_seconds']=max(5.,out['stall_seconds'])
     return out
 
-def ram_available_gb():
+def ram_free_total_gb():
+    """(available, total) normal memory of this PC now, or None."""
     try:
         if os.name=='nt':
             import ctypes
@@ -25,10 +26,19 @@ def ram_available_gb():
                     ('total','available','page_total','page_available','virtual_total','virtual_available','extended')]
             status=Status();status.length=ctypes.sizeof(status)
             if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):return None
-            return status.available/1024**3
+            return status.available/1024**3,status.total/1024**3
         values=dict(line.split(':',1) for line in Path('/proc/meminfo').read_text().splitlines() if ':' in line)
-        return float(values['MemAvailable'].split()[0])/1024**2
+        return tuple(float(values[key].split()[0])/1024**2 for key in ('MemAvailable','MemTotal'))
     except (OSError,KeyError,ValueError,AttributeError):return None
+
+def ram_available_gb():
+    reading=ram_free_total_gb()
+    return reading[0] if reading else None
+
+def ram_used_gb():
+    """HENRY II: (used, total) normal memory, for the bar beside the graphics memory."""
+    reading=ram_free_total_gb()
+    return (reading[1]-reading[0],reading[1]) if reading and reading[1]>0 else None
 
 def gpu_available_gb():
     # Match ComfyUI's default first visible CUDA device, rather than warning
@@ -76,6 +86,41 @@ def gpu_used_gb():
 
 def probe():
     return dict(ram_gb=ram_available_gb(),gpu_gb=gpu_available_gb())
+
+# HENRY II (after MindLab's memory.rs, with numbers for picture models from the engine log): does a
+# model fit in what is free right now? The engine keeps 3 GB of the card free for the work itself
+# (ai_engine.reserve_vram_gb) and leaves what does not fit beside it in normal memory.
+WORK=3.                # graphics memory the engine does not fill with the model
+ROOM=1.5               # with this much beside the picture model it still runs at its usual speed
+ENGINE_RAM=2.          # the engine program itself, when it still has to start
+KEEP_RAM=4.            # left for Windows and your open programs
+
+def judge(size,metrics,engine_running=False):
+    """'fits', 'slow' (part runs in normal memory) or 'no' (would fill the PC).
+
+    size: dict(total=all files of the model, core=the picture model alone), in GiB."""
+    vram,ram=metrics.get('gpu_gb'),metrics.get('ram_gb')
+    if vram is None or ram is None:return 'fits'         # not measured: never refuse on a guess
+    spill=size['total']+(0. if engine_running else ENGINE_RAM)-max(0.,vram-WORK)
+    if spill>0 and spill>ram-KEEP_RAM:return 'no'
+    return 'fits' if size['core']+ROOM<=vram else 'slow'
+
+def explain(verdict,size,metrics,engine_running=False):
+    if verdict=='fits':return ''
+    vram,ram=metrics['gpu_gb'],metrics['ram_gb']
+    if verdict=='slow':
+        return (f"Slower this time: only {vram:.0f} GB of graphics memory is free, "
+                f"so part of {size['name']} runs in normal memory.")
+    need=size['total']+(0. if engine_running else ENGINE_RAM)+min(WORK,vram)+KEEP_RAM
+    return (f"Not started, to protect your PC: {size['name']} needs about {need:.0f} GB of free memory in total, "
+            f"with some left for Windows, and {vram+ram:.0f} GB is free now ({vram:.0f} GB graphics, {ram:.0f} GB "
+            "normal). Close a heavy program (Blender, for example), or use a smaller model.")
+
+def smaller(size,options,metrics,engine_running=False):
+    """The best smaller choice that fits now: whole on the card first, then the same model, then the biggest."""
+    found=[(judge(o,metrics,engine_running),o) for o in options if o['total']<size['total']]
+    found=[(v=='fits',o.get('model')==size.get('model'),o['total'],o) for v,o in found if v!='no']
+    return max(found,key=lambda x:x[:3])[3] if found else None
 
 def describe(metrics):
     def value(key):

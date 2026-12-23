@@ -774,7 +774,8 @@ class Engine:
         self._diagnostics=None
         self.activity=None
         self.engine_pid=None
-        self.loaded_model=''        # HENRY II: the model used last, '' after a (re)start
+        self.loaded_model=''        # HENRY II: the model in memory ('model/version'), '' when there is none
+        self.unloaded=False         # you pressed Unload: nothing starts by itself until the next picture
         self.started_at=None
         self._exit_reported=False
 
@@ -788,12 +789,13 @@ class Engine:
         return self._diagnostics.flush(timeout) if self._diagnostics else True
 
     def running(self):
-        if self.proc is None:return False
-        status=self.proc.poll()
+        proc=self.proc              # another thread may be stopping it
+        if proc is None:return False
+        status=proc.poll()
         if status is not None and not self._exit_reported:
             self._exit_reported=True
             elapsed=time.monotonic()-(self.started_at or time.monotonic())
-            self.record(f'Owned AI process PID {self.proc.pid} exited with status {status}; uptime {elapsed:.1f}s.')
+            self.record(f'Owned AI process PID {proc.pid} exited with status {status}; uptime {elapsed:.1f}s.')
         return status is None
 
     def start(self, timeout=240, cancelled=lambda: False):
@@ -893,21 +895,22 @@ class Engine:
             self.proc = None
             self.port = None
             self.percent = None
+            self.loaded_model = ''
             self.flush_diagnostics(.2)
 
     # -- HTTP
     def _url(self, path):
         return f'http://127.0.0.1:{self.port}{path}'
 
-    def _get(self, path):
-        with urllib.request.urlopen(self._url(path), timeout=10) as r:
+    def _get(self, path, timeout=10):
+        with urllib.request.urlopen(self._url(path), timeout=timeout) as r:
             return json.loads(r.read() or b'{}')
 
-    def _post(self, path, payload):
+    def _post(self, path, payload, timeout=30):
         request = urllib.request.Request(self._url(path), data=json.dumps(payload).encode(),
                                          headers={'Content-Type': 'application/json'})
         try:
-            with urllib.request.urlopen(request, timeout=30) as r:
+            with urllib.request.urlopen(request, timeout=timeout) as r:
                 return json.loads(r.read() or b'{}')
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode(errors='replace')
@@ -918,6 +921,23 @@ class Engine:
         does not slow the next one down."""
         try:self._post('/free',{'unload_models':True,'free_memory':True})
         except Exception as exc:self.record('Could not unload the previous model: '+str(exc)[:200])
+        self.loaded_model=''
+
+    def end_job(self,prompt_id):
+        """HENRY II: end our job now. The engine only listens between two steps, never while it reads
+        a model from the disk; then the engine itself is closed, which frees the memory at once."""
+        try:self._post('/interrupt',{},timeout=2)
+        except Exception as exc:self.record('Stop was not answered: '+type(exc).__name__)
+        sampling=self.activity is not None and self.activity.stage=='sampling'
+        end=time.monotonic()+(8 if sampling else 2)
+        while self.running():
+            try:
+                if self._get('/history/'+prompt_id,timeout=1).get(prompt_id):return
+            except (OSError,ValueError):pass
+            if time.monotonic()>=end:
+                self.record('Stopped in the middle of loading: closing the engine to free its memory.')
+                self.stop();return
+            time.sleep(.1)
 
     # -- jobs
     def put_input(self, image_path):
@@ -952,7 +972,7 @@ class Engine:
             self.record('Workflow submitted; loading/preparing, sampling not yet reported.')
             while time.monotonic()-started<timeout:
                 if cancelled():
-                    try:self._post('/interrupt',{})
+                    try:self.end_job(prompt_id)
                     finally:raise Cancelled('Image generation cancelled.')
                 if not self.running():
                     raise RuntimeError('The AI engine stopped; see exit status and Engine log.\n'+'\n'.join(self.log_lines[-15:]))
@@ -967,7 +987,7 @@ class Engine:
                 if state!=last_state:
                     self.record(f'{self.activity.label()} ({time.monotonic()-started:.1f}s elapsed)')
                     last_state=state
-                try:history=self._get('/history/'+prompt_id)
+                try:history=self._get('/history/'+prompt_id,timeout=2)
                 except (urllib.error.URLError,TimeoutError,OSError) as exc:
                     if isinstance(exc,urllib.error.HTTPError) and exc.code<500:raise
                     if time.monotonic()-last_poll_notice>=30:

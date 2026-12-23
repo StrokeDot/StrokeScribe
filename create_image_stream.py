@@ -202,39 +202,52 @@ class SlideBox(QWidget):
         self.panel.setGeometry(0, 0, self.full, self.height())
 
 
-class VramMeter(QWidget):
-    """How full the graphics card's memory is, live."""
+class MemoryMeter(QWidget):
+    """How full the graphics card's memory, or the normal memory, is: live. Red with what is left under 10%."""
 
-    def __init__(self):
+    def __init__(self, name='Graphics memory (VRAM)'):
         super().__init__()
+        self.name = name
         self.used = self.total = self.bar = 0.
         self.setFixedHeight(44)
-        self.setToolTip('Graphics memory (VRAM) in use now, by all programs on this PC.')
+        self.setToolTip(f'{name} in use now, by all programs on this PC.')
         self.motion = QVariantAnimation(self); self.motion.setDuration(240)
         self.motion.setEasingCurve(QEasingCurve.Type.OutCubic); self.motion.valueChanged.connect(self._move)
 
     def _move(self, value):
         self.bar = float(value); self.update()
 
+    def tight(self):
+        return self.total > 0 and self.used > .9 * self.total
+
+    def words(self):
+        if not self.total:
+            return 'measuring…'
+        if self.tight():
+            return f'only {self.total - self.used:.1f} of {self.total:.0f} GB left'
+        return f'{self.used:.1f} of {self.total:.0f} GB used'
+
     def set_reading(self, used, total):
         if (round(used, 1), total) == (round(self.used, 1), self.total):
             return
         self.used, self.total = used, total
-        self.setAccessibleName(f'Graphics memory {used:.1f} of {total:.0f} GB used')
+        self.setAccessibleName(f'{self.name}: {self.words()}')
         self.motion.stop(); self.motion.setStartValue(self.bar); self.motion.setEndValue(used / total)
         self.motion.start(); self.update()
 
     def paintEvent(self, event):
         c = theme.colors(); p = QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
         line = QRectF(0, 0, self.width(), 24)
-        p.setPen(QColor(c['text'])); p.drawText(line, Qt.AlignmentFlag.AlignVCenter, 'Graphics memory (VRAM)')
+        p.setPen(QColor(c['text'])); p.drawText(line, Qt.AlignmentFlag.AlignVCenter, self.name)
+        if self.tight():
+            p.setPen(QColor(c['bad']))
         p.drawText(line, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-                   f'{self.used:.1f} of {self.total:.0f} GB used' if self.total else 'measuring…')
+                   self.words())
         track = QRectF(0, 29, self.width(), 8); p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(c['border_strong'])); p.drawRoundedRect(track, 4, 4)
         if self.total:
             full = QRectF(track); full.setWidth(max(8., track.width() * min(1., self.bar)))
-            p.setBrush(gradient(track)); p.drawRoundedRect(full, 4, 4)
+            p.setBrush(QColor(c['bad']) if self.tight() else gradient(track)); p.drawRoundedRect(full, 4, 4)
 
 
 def shape_of(path):
@@ -412,12 +425,13 @@ def thumbnail(path, size):
 
 class Turn(QWidget):
     """What you asked (on the right) and what came of it (below it)."""
-    action = Signal(str, object)            # use, keep, again, save, folder, open, stop
+    action = Signal(str, object)            # use, keep, again, save, folder, open, stop, smaller
 
     def __init__(self, request, words, about, use_text):
         super().__init__()
         self.request, self.state = request, 'queued'
         self.path = self.kept = None
+        self.smaller = None                  # a smaller model that fits, when this one did not
         self.seconds = self.peak = 0.        # peak: the most graphics memory in use meanwhile, in GB
         box = QVBoxLayout(self); box.setContentsMargins(0, 14, 0, 14); box.setSpacing(8)
         if request['images']:
@@ -450,6 +464,7 @@ class Turn(QWidget):
         self.use_button = self._button(flow, use_text, 'use', 'Put this picture in your project and close this window.')
         self.use_button.setObjectName('primary')
         self.keep_button = self._button(flow, 'Keep editing', 'keep', 'Change this result further: it becomes the picture of the next edit.')
+        self.smaller_button = self._button(flow, '', 'smaller', 'Make this picture with a smaller model that fits in the memory that is free now.')
         self.again_button = self._button(flow, 'Again', 'again', 'The same request once more, with a new seed.')
         self.save_button = self._button(flow, 'Save image…', 'save', 'Save a copy where you want.')
         self.folder_button = self._button(flow, 'Show in folder', 'folder', 'Every picture you create is kept in your Library → Images.')
@@ -470,6 +485,9 @@ class Turn(QWidget):
         for b in (self.use_button, self.keep_button, self.save_button):
             b.setVisible(done)
         self.again_button.setVisible(not live)
+        self.smaller_button.setVisible(self.state == 'error' and self.smaller is not None)
+        if self.smaller is not None:
+            self.smaller_button.setText('Use ' + self.smaller['name'])
         self.folder_button.setVisible(done and bool(self.kept))
 
     def start(self):

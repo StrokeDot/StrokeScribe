@@ -102,6 +102,8 @@ class AIWorker(QThread):
     failed = Signal(str)
     resource_status = Signal(object)
     resource_warning = Signal(str)
+    memory_note = Signal(str)          # it runs, but slower: why
+    no_room = Signal(object)           # refused: a smaller choice that fits, or None
 
     def __init__(self, job, **kw):
         super().__init__()
@@ -163,10 +165,40 @@ class AIWorker(QThread):
         ai_engine.download_model(paths, files, report, self.cancelled)
         self.done.emit('downloaded')
 
-    def _generate(self, engine, workflow, image_path, resource_check=None, model_id=''):
+    def _make_room(self, engine, size, options):
+        """HENRY II (MindLab's safeguard): before a model loads, take the old one out and look whether
+        the new one fits in what is free now. A model that is already in memory just goes on."""
+        running = engine.running()
+        held = getattr(engine, 'loaded_model', '') if running else ''
+        if held == size['key']:
+            return
+        self.progress.emit(-1, 'Checking available memory…')
+        if held:
+            engine.free_memory(); time.sleep(.6)
+        last = None
+        while True:
+            if self.cancelled(): raise ai_engine.Cancelled('Generation cancelled.')
+            free = ai_resources.probe()
+            verdict = ai_resources.judge(size, free, running)
+            # A program or model that was just closed gives its memory back over a second or so.
+            if verdict == 'fits' or (last and free['gpu_gb'] <= last['gpu_gb'] + .2
+                                     and free['ram_gb'] <= last['ram_gb'] + .5):
+                break
+            last = free
+            time.sleep(.6)
+        text = ai_resources.explain(verdict, size, free, running)
+        if text:
+            engine.record(text)
+        if verdict == 'no':
+            self.no_room.emit(ai_resources.smaller(size, options, free, running))
+            raise RuntimeError(text)
+        self.memory_note.emit(text)
+
+    def _generate(self, engine, workflow, image_path, resource_check=None, model_id='', size=None, options=()):
         from ai_resources import probe,warning_for,limits
         from ai_activity import Activity
         cfg=limits((resource_check or {}).get('limits'))
+        if size is not None:self._make_room(engine,size,options)
         if resource_check is not None:
             self.progress.emit(-1,'Checking available memory…')
             metrics=probe()
@@ -184,7 +216,7 @@ class AIWorker(QThread):
             finally:self.log.emit(line)
         engine.log=forward_engine_line
         self.log.emit('AI diagnostics file: '+str(ai_engine.engine_log_path()))
-        started=time.monotonic()
+        started=time.monotonic();held=True
         def record(text):
             method=getattr(engine,'record',None)
             if callable(method):method(text)
@@ -204,7 +236,8 @@ class AIWorker(QThread):
                     if node['class_type']=='LoadImage':
                         node['inputs']['image']=names.get(node['inputs']['image'],names[input_name(0)])
             if self.cancelled():raise ai_engine.Cancelled('Generation cancelled.')
-            if model_id:                       # HENRY II (OpenLab): make room before another model
+            if model_id:
+                held=getattr(engine,'loaded_model','')==model_id    # HENRY II (OpenLab): make room before another model
                 if getattr(engine,'loaded_model','') not in ('',model_id):engine.free_memory()
                 engine.loaded_model=model_id
             stage(-1,'Loading model / preparing generation…')
@@ -237,8 +270,12 @@ class AIWorker(QThread):
             stage(100,'Completed')
             self.done.emit(str(result['path']))
         except Exception as exc:
+            if self.cancelled() and not isinstance(exc,ai_engine.Cancelled):   # the engine was closed under it
+                exc=ai_engine.Cancelled('Generation cancelled.')
+            if not held and engine.running() and getattr(getattr(engine,'activity',None),'stage','')!='sampling':
+                engine.loaded_model='unfinished'   # half loaded: the next picture checks the memory again
             stage(-1,'Cancelled' if isinstance(exc,ai_engine.Cancelled) else 'Failed — see Engine log')
-            record(str(exc)[:3000]);raise
+            record(str(exc)[:3000]);raise exc
         finally:
             flush=getattr(engine,'flush_diagnostics',None)
             if callable(flush):flush(.1)
@@ -332,6 +369,7 @@ class CreateImageDialog(QDialog):
 
     HENRY II (the owner: "recreate the UI from OpenLab here"): a stream of what you asked and what
     came of it, one box to type in, and everything technical in a panel that starts closed."""
+    unloaded = Signal(str)                # the engine is closed ('' or what went wrong)
 
     def __init__(self, parent=None, current_image=None, use_result=None, engine=None,
                  hardware=None, task=None):
@@ -381,6 +419,12 @@ class CreateImageDialog(QDialog):
         title = QLabel('Create Image'); title.setObjectName('dialogTitle')
         title.setStyleSheet('font-size: 18px; font-weight: 700;')
         header.addWidget(title, 1)
+        self.unload_button = QPushButton('Unload model'); self.unload_button.setObjectName('pill')
+        self.unload_button.setToolTip('Stop the AI now and free the memory its model uses. '
+                                      'It loads again with your next picture.')
+        self.unload_button.clicked.connect(self.unload_model); self.unload_button.hide()
+        self.unloaded.connect(self.on_unloaded); self._unloading = False
+        header.addWidget(self.unload_button)
         self.new_chat_button = QPushButton('New chat'); self.new_chat_button.setObjectName('pill')
         self.new_chat_button.setToolTip('Clear this window. Your pictures stay in Library → Images.')
         self.new_chat_button.clicked.connect(self.new_chat)
@@ -568,7 +612,8 @@ class CreateImageDialog(QDialog):
         box.addWidget(self.seed)
         self.new_seed = QCheckBox('New seed each time'); self.new_seed.setChecked(True); box.addWidget(self.new_seed)
         section('Memory')
-        self.vram_meter = stream.VramMeter(); box.addWidget(self.vram_meter)
+        self.vram_meter = stream.MemoryMeter(); box.addWidget(self.vram_meter)
+        self.ram_meter = stream.MemoryMeter('Normal memory (RAM)'); box.addWidget(self.ram_meter)
         box.addWidget(self.resources)
         self.release_ai_memory = QCheckBox('Release AI memory on close')
         self.release_ai_memory.setChecked(bool(self.settings['release_ai_memory_on_close']))
@@ -640,9 +685,14 @@ class CreateImageDialog(QDialog):
     # ------------------------------------------------------------ graphics memory (HENRY II)
     def measure_vram(self):
         """Four times a second, only while a picture is made or the panel is open."""
+        self.show_unload()
         turn = self.running_turn
         if turn is None and not self._settings_open:
             return
+        ram = ai_resources.ram_used_gb()
+        self.ram_meter.setVisible(ram is not None)
+        if ram is not None:
+            self.ram_meter.set_reading(*ram)
         reading = ai_resources.gpu_used_gb()
         self.vram_meter.setVisible(reading is not None)
         if reading is None:
@@ -874,7 +924,7 @@ class CreateImageDialog(QDialog):
         """Start the engine while you type (it takes 10 to 45 seconds), so Generate does not wait."""
         if (QGuiApplication.platformName() == 'offscreen' or self._dialog_exiting or not self.isVisible()
                 or (self._warm is not None and self._warm.is_alive()) or not self._installed()
-                or not self.paths.engine_installed() or self.engine.running()):
+                or not self.paths.engine_installed() or self.engine.running() or self.engine.unloaded):
             return
         import threading
         stop = self._warm_cancel = threading.Event()
@@ -890,6 +940,46 @@ class CreateImageDialog(QDialog):
         if self._warm_cancel is not None:
             self._warm_cancel.set()        # a start in progress gives way within a moment
         self.engine.stop()
+
+    def show_unload(self):
+        """The Unload button is there while a model is in memory or on its way in."""
+        held = bool(getattr(self.engine, 'loaded_model', '')) and self.engine.running()
+        self.unload_button.setVisible(self._unloading or self.running_turn is not None or held)
+        self.unload_button.setEnabled(not self._unloading)
+        self.unload_button.setText('Unloading…' if self._unloading else 'Unload model')
+
+    def unload_model(self):
+        """Stop everything and close the engine: all its memory is free at once."""
+        if self._unloading:
+            return
+        self._unloading = self.engine.unloaded = True
+        for turn in self.queue:
+            turn.fail('Stopped.')
+        self.queue.clear()
+        if getattr(self.worker, 'job', '') == 'generate':      # a download goes on
+            self.cancel()
+        if self._warm_cancel is not None:
+            self._warm_cancel.set()
+        self.show_unload()
+        import threading
+
+        def job():
+            problem = ''
+            try:
+                self.engine.stop()
+            except Exception as exc:
+                problem = str(exc) or type(exc).__name__
+            try:
+                self.unloaded.emit(problem)
+            except RuntimeError:
+                pass                       # the window is gone
+        threading.Thread(target=job, daemon=True).start()
+
+    def on_unloaded(self, problem):
+        self._unloading = False
+        self.status.setText('Could not free the memory, try again: ' + problem[:150] if problem else
+                            'The model is out of memory. It loads again with your next picture.')
+        self.refresh(); self._next()
 
     def manage_models(self):
         if self.model_manager is not None:
@@ -1127,6 +1217,7 @@ class CreateImageDialog(QDialog):
                                         'helper files. Downloads continue where they stopped.')
         self.download_button.setEnabled(license_ok and not busy)
         self.cancel_button.setEnabled(busy)
+        self.show_unload()
         self.inputs.setVisible(bool(images_allowed(self.task)) and bool(self.attached))
         self._ready = engine_ok and have and license_ok and (not busy or drawing)
         self._fit_turns()
@@ -1235,6 +1326,28 @@ class CreateImageDialog(QDialog):
         self.resources.warn(message)
         self.status.setText('Low available memory. Generate anyway or cancel.')
 
+    def show_memory_note(self, text):
+        if text and self.running_turn is not None:
+            self.status.setText(text)
+
+    def offer_smaller(self, choice):
+        if self.running_turn is not None:
+            self.running_turn.smaller = choice      # its button appears with the reason
+
+    def _size_of(self, model, variant):
+        """What a model needs in memory, in GiB, from its files."""
+        files = model.files(variant, self.hw.ram_gb)
+        return dict(key=f'{model.id}/{variant.id}', model=model.id, variant=variant.id, name=model.name,
+                    total=sum(f.size for f in files) / 1024**3, core=variant.diffusion.size / 1024**3)
+
+    def _other_choices(self, request):
+        """The downloaded models and versions that can do the same job."""
+        accepted = self.settings.get('accepted_licenses', [])
+        return [self._size_of(m, v) for m in self.models_for_task(request['task']) for v in m.variants
+                if (m.id, v.id) != (request['model'], request['variant'])
+                and (not m.needs_acceptance or m.id in accepted)
+                and self.paths.has_files(m.files(v, self.hw.ram_gb))]
+
     def proceed_with_resources(self):
         if self.worker is not None and hasattr(self.worker,'allow_resources'):
             self.resources.clear_warning();self.worker.allow_resources()
@@ -1264,6 +1377,8 @@ class CreateImageDialog(QDialog):
         worker.log.connect(self.log_view.appendPlainText)
         worker.resource_status.connect(self.resources.show_metrics)
         worker.resource_warning.connect(self.show_resource_warning)
+        worker.memory_note.connect(self.show_memory_note)
+        worker.no_room.connect(self.offer_smaller)
         worker.done.connect(on_done)
         worker.failed.connect(self.on_failed)
         worker.finished.connect(lambda current=worker: self.on_worker_finished(current))
@@ -1385,7 +1500,7 @@ class CreateImageDialog(QDialog):
 
     def _next(self):
         """Start the first waiting turn when nothing else runs."""
-        if not self.queue or self._dialog_exiting or self._workers_busy():
+        if not self.queue or self._dialog_exiting or self._unloading or self._workers_busy():
             return
         turn = self.running_turn = self.queue.pop(0)
         request = turn.request
@@ -1396,10 +1511,14 @@ class CreateImageDialog(QDialog):
         self.work.update(percent=-1, text='Starting…', started=time.monotonic())
         self.work_timer.start()
         self.status.setText(READY)
+        self.engine.unloaded = False
+        model = ai_models.BY_ID[request['model']]
+        size = self._size_of(model, next(v for v in model.variants if v.id == request['variant']))
         # A warm engine holds its own model: that is not low memory.
         warn = not self._resource_warning_shown and not getattr(self.engine, 'loaded_model', '')
         self._start(AIWorker('generate', engine=self.engine, workflow=turn.workflow,
-                             image_path=request['images'], model_id=request['model'],
+                             image_path=request['images'], model_id=size['key'], size=size,
+                             options=self._other_choices(request),
                              resource_check=dict(warn=warn, limits=self.settings.get('resource_warning', {}))),
                     self.on_result)
 
@@ -1409,6 +1528,10 @@ class CreateImageDialog(QDialog):
                 self._warm_cancel.set()    # it may be waiting for the engine that is still starting
             self.worker.cancel()
             self.status.setText('Stopping…')
+            turn, self.running_turn = self.running_turn, None
+            if turn is not None:           # stopped on screen at once; the engine follows in seconds
+                self.work_timer.stop(); self.resources.clear_warning()
+                turn.fail('Stopped.')
 
     def on_progress(self, percent, text):
         self.work.update(percent=percent, text=text)
@@ -1424,7 +1547,7 @@ class CreateImageDialog(QDialog):
             self.progress_motion.start()
         if self.running_turn is not None:
             self.running_turn.progress(percent, text)
-        else:
+        elif getattr(self.worker, 'job', '') != 'generate':
             self.setup_text.setText(text)
 
     def on_failed(self, message):
@@ -1434,7 +1557,8 @@ class CreateImageDialog(QDialog):
         self.progress.setRange(0, 100); self.progress.setValue(0)
         stopped = not message or 'cancel' in message.lower() or 'paused' in message.lower()
         turn, self.running_turn = self.running_turn, None
-        self.status.setText(READY if turn else 'Stopped.' if not message else message.splitlines()[0][:200])
+        drawing = turn or (stopped and getattr(self.worker, 'job', '') == 'generate')
+        self.status.setText(READY if drawing else 'Stopped.' if not message else message.splitlines()[0][:200])
         if message and not stopped:
             self.log_view.appendPlainText(message)
         if turn is not None:
@@ -1443,6 +1567,8 @@ class CreateImageDialog(QDialog):
             QMessageBox.warning(self, 'Create Image', message[:1500])
 
     def on_result(self, path):
+        if self.running_turn is None and getattr(self.worker, '_cancel', None) is True:
+            return                         # finished in the moment you pressed Stop
         self.work_timer.stop()
         self.progress_motion.stop()
         turn, self.running_turn = self.running_turn, None
@@ -1510,6 +1636,10 @@ class CreateImageDialog(QDialog):
                 self.status.setText('The model of this picture is no longer downloaded.')
             else:
                 self.submit(request)
+        elif what == 'smaller':
+            choice = turn.smaller
+            if choice:
+                self.submit(dict(turn.request, model=choice['model'], variant=choice['variant']))
         elif what == 'keep':
             self.keep_editing(turn)
         elif what == 'save':
