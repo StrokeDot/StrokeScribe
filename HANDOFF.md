@@ -49,8 +49,8 @@ One living file. `handoffs/` is the archive (001–025, FEEDBACK files): open on
    only, not on the real screen or with the engine busy. The warning still lagged for the owner: fixed again in a739925, to
    confirm. Now the log says how each motion really ran: look for "Motion," in strokescribe.log. Sections inside a panel still open at once.
 
-10. Memory display under the prompt box, glow behind the opening logo (intro.py: GLOW, GLOW_REACH). MotionCraft's intro.py
-   still has the old glow: asked the owner whether to change it there.
+10. Memory display under the prompt box, glow behind the opening logo (intro.py: GLOW, GLOW_REACH). MotionCraft has the
+   same glow since 2026-12-23 (owner said yes), installed there.
 
 ## Open: to do or find out
 1. Shipping, only on OK: version bump, README section, and these modules in both workflow test chains (2 places each):
