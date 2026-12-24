@@ -1,0 +1,11 @@
+final host: us.aws.cdn.hf.co
+one 32 MB piece (final address): first byte 0.09 s, 155 MB/s
+one 32 MB piece (original address): first byte 0.09 s, 173 MB/s
+2 pieces at once: 237 MB/s total, slowest piece 0.3 s
+4 pieces at once: 578 MB/s total, slowest piece 0.2 s
+8 pieces at once: 258 MB/s total, slowest piece 1.0 s
+app download, 1 connection(s): 336 MB in 0.7 s = 471 MB/s
+app download, 4 connection(s): 336 MB in 1.4 s = 249 MB/s
+app download, 8 connection(s): 336 MB in 1.1 s = 303 MB/s
+cancel: finished before the cancel
+resume: complete, sha256 d64f3a68e1cc4f9f
