@@ -11,7 +11,8 @@ import bisect
 from pathlib import Path
 import math
 
-import cv2
+from lazy_import import Lazy as _Lazy
+cv2 = _Lazy('cv2')      # loaded when first used, as in font_library (faster start)
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from PySide6.QtCore import QRectF, Qt

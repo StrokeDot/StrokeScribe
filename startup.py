@@ -22,6 +22,10 @@ def recover_pending_update():
     This uses the already-present updater module from the application folder.
     It is safe to call repeatedly: no pending journal is a normal no-op.
     """
+    # HENRY II 2026-12-24: no journal, nothing to recover: the updater (and the internet parts
+    # it needs) is then not loaded before the opening screen. test_start_ahead guards the name.
+    if not (root/'.strokescribe-update-journal.json').is_file():
+        return {'recovered': False}
     import updater
     return updater.recover_interrupted_update(root)
 
@@ -50,6 +54,11 @@ def main():
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('StrokeDot.StrokeScribe')
         except Exception:
             pass
+    try:
+        import start_ahead                  # Windows checks the program files side by side
+        start_ahead.open_files()
+    except Exception:
+        pass
     log_dir=root
     try:
         (root/'startup.log').open('a').close()
@@ -86,9 +95,8 @@ def main():
                 import intro as intro_screen
                 intro=intro_screen.Intro('STROKESCRIBE', root/'assets'/'strokescribe_logo.png', '#9A82FF')
                 intro.start()
-                def load():
-                    import app, engine
-                intro.wait(load)
+                import start_ahead
+                intro.wait(start_ahead.load_program)
             except Exception:
                 traceback.print_exc(file=log); log.flush()
                 close_intro(); intro=None
@@ -123,6 +131,10 @@ def main():
                 applog.info('Start: window on screen after %.1f s (loading the program %.1f s, '
                             'building the window %.1f s)' % (time.perf_counter() - T0, t_imports - T0,
                                                              t_window - t_imports))
+                if intro is not None and start_ahead.LOADED:
+                    # the loading time above includes waiting for the opening animation
+                    applog.info('Start: program loaded after %.2f s, then %.2f s waiting for the opening animation'
+                                % (start_ahead.LOADED - T0, max(0., t_imports - start_ahead.LOADED)))
             except Exception:
                 pass
         QTimer.singleShot(0, shown)
