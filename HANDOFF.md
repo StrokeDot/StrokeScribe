@@ -29,8 +29,8 @@ One living file. `handoffs/` is the archive (001–025, FEEDBACK files): open on
 - 2026-12-24 on the opening: "7 out of 10 ... I really like how you made this drawing". Wanted the logo "more together" and a stroke under the word.
 
 ## Current state
-- NOT PUSHED: 4065fad, 0ab6906, 4639975, c38c9c6, d18cb83, f625662, ed91746 (exp73), e578576, 35b1b9a, 19a690c, 7edb72a, 660e7df, 5ff7709, 42539fb, 1244923, 07d492b, 37600bb, 0b2ba68, a35827e, 14014db, 2c816c4, 6b3e268, 57bb421, 7c0fe8e, f5adfe7, a739925 + this file
-  (branch proto/1.0.1-exp74). exp72 (e00b496) is pushed, not merged into the dev branch.
+- Pushed 2026-12-24 by HENRY II on the owner's OK: everything up to `7d409f4`
+  (public repo, branch proto/1.0.1-exp74). exp72 (e00b496) is pushed, not merged into the dev branch.
 - Live in this folder. Rollback: lag fix, memory display, glow `git revert a739925`; 60 fps picture and warning: that one first, then `git revert 7c0fe8e`; smooth motions: that one first, then `git revert 6b3e268`; memory logic: that one first, then `git revert 14014db`; Renders folder `git revert 0b2ba68`; slide and VRAM `git revert 42539fb`; the whole new window: revert 42539fb, 660e7df, then 19a690c; of all exp74: `git switch proto/1.0.1-exp73`.
 - Uncommitted, not from this session: AGENTS.md, CLAUDE.md (rules sync), "Mario Portrait 3.png" (never commit).
 
