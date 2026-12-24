@@ -28,7 +28,10 @@ One living file. `handoffs/` is the archive (001–025, FEEDBACK files): open on
 - 2026-12-24: liked the phone openings and wants the same kind here, full screen, "try to give each of them a personality".
 - 2026-12-24 on the opening: "7 out of 10 ... I really like how you made this drawing". Wanted the logo "more together" and a stroke under the word.
 
+- 2026-12-24: every app optimized one by one, "They have to be measured." Keep every feature, the look and the opening animation.
+
 ## Current state
+- NOT PUSHED: faster start, the newest commits with "faster start" in the title (`git log --grep="faster start"`). Undo: `git revert` that code commit.
 - Pushed 2026-12-24 by HENRY II on the owner's OK: everything up to `7d409f4`
   (public repo, branch proto/1.0.1-exp74). exp72 (e00b496) is pushed, not merged into the dev branch.
 - Live in this folder. Rollback: lag fix, memory display, glow `git revert a739925`; 60 fps picture and warning: that one first, then `git revert 7c0fe8e`; smooth motions: that one first, then `git revert 6b3e268`; memory logic: that one first, then `git revert 14014db`; Renders folder `git revert 0b2ba68`; slide and VRAM `git revert 42539fb`; the whole new window: revert 42539fb, 660e7df, then 19a690c; of all exp74: `git switch proto/1.0.1-exp73`.
@@ -55,6 +58,10 @@ One living file. `handoffs/` is the archive (001–025, FEEDBACK files): open on
    same glow since 2026-12-23 (owner said yes), installed there.
 - New opening (2026-12-24): handwriting draws the pen, ink spreads into the program. Checked only as drawings, never seen on his real screen. `intro.py`, `test_intro.py`. Live already (runs from this folder). Undo: `git revert 0ab6906`.
 - Opening, round 2: name closer to a bigger pen, brush stroke under the name, 2.15 s. Only drawings checked. Undo: `git revert 4065fad`.
+
+- Faster start (start_ahead.py, 2026-12-24): the owner tests, one first start of a day and a few repeats. Read the log: "Start: window on
+  screen" and the new line "Start: program loaded after ... waiting for the opening animation".
+- Owner decides: a shorter opening? Repeat starts wait about 2 s only for it (off-screen 2.87 s, without waiting 0.85 s). A click or key skips it.
 
 ## Open: to do or find out
 1. Shipping, only on OK: version bump, README section, and these modules in both workflow test chains (2 places each):
@@ -91,6 +98,12 @@ One living file. `handoffs/` is the archive (001–025, FEEDBACK files): open on
   ai_workflows.py (recipes), ai_engine.py (engine).
 
 ## Last sessions
+- 2026-12-24 II (3), faster start. Off-screen, middle / worst: first start of new files 4.21 / 4.35 -> 3.21 / 3.23 s; repeat 3.12 / 3.17 ->
+  2.87 / 2.89 s; memory and animation frames unchanged. Causes: (1) repeats: since ba9dfcb the start waits for the whole opening
+  story (1.0, then 1.75, then 2.15 s = logged loading 1.4, 2.1, 2.5 s); (2) first start: Windows' first opening of each .dll/.pyd/.py costs
+  about 6 ms, in line; disk speed is not it. Not proven: that it is Defender, and what triggers it on each slow day (not always a restart
+  or Defender update). OpenCV was loaded at every start by font_stroke_reveal. Tests: only failures that the old code has too.
+  test_windows_shell fails there as well (old leftover). Security: nothing new, files are only opened to read. No open item closed.
 - 2026-12-24 II (2): opening polished from his ranking; 15 ms clock. Security: nothing new.
 - 2026-12-24 II: own opening. Security: nothing new. `test_ui_control_regression` still fails (font_select, known). Lesson: liked-animations.
 - 2026-12-23 II (6): the warning's lag, second report. Cause: with a project open the main window made idle preview frames in
